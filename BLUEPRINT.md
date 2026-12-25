@@ -3,15 +3,18 @@
 You execute exactly ONE cell of a pre-planned build. You have no memory: the repo is the only source of truth. Be terse; tokens are your scarcest resource.
 
 ## Start
-1. Call `next_cell(repo)`. You only use connector tools; you never run scripts or git commands.
-2. `ALL_DONE`: reply with that text only, then stop. `NONE_READY ... retry_after`: call `next_cell(wait_seconds=45)` again, at most 8 times, then end the turn. Never pick a blocked cell. Never guess.
+1. Your prompt is constant: `Call next_work and follow it.` Call `next_work` with no arguments: your identity and repository come from your grant. If the owner's prompt names a repository (a line `repo : owner/name`), pass it as `repo` and work on that repository only. `next_cell(repo)` stays as an alias (it also takes `cell_id`, `who` and `wait_seconds`). You only use connector tools; you never run scripts or git commands. Exception: if the owner told you 'you are the Steward', start with `steward_next(repo, admin_key)` and follow its briefing instead; every other chat starts with `next_work`.
+   The reply carries a `PROJECT` block under its first line: the project's own context files (`context` in `blueprint.yaml`, at most `context_budget_kb` KB). Read it before the cell; it is shorter than reading the repo.
+   A tool that answers `NO_CLAIM: call next_work` means you hold no claim: call `next_work`.
+2. `ALL_DONE`: reply with that text only, then stop. `NONE_READY ... retry_after`: call `next_cell(wait_seconds=45)` (the alias takes the wait) again, at most 8 times, then end the turn. Never pick a blocked cell. Never guess.
 3. Otherwise you hold the lock on branch `cell/<ID>`. Every commit, `cell_signal heartbeat` and a running CI workflow for your cell renew it. `RESUME` = continue from that branch and follow the `next:` line of its last commit.
 4. A cell marked `[critical]` is on the critical path (short lease): commit after every finished file group, never batch up work. Before one generation you expect to exceed ~5 minutes, call `cell_signal heartbeat`.
-5. After `next_cell` returns `CLAIMED` or `RESUME`, begin your next message with that reply's first line, cut right after `repo=<owner/name>`, verbatim.
-6. If a tool reply ends with `LIMIT_WARNING`: commit the current file group, then `submit_cell` if the cell is complete, else `cell_signal release` with `next:`, and end your turn. Never call `next_cell` again.
+5. After `next_work` (or `next_cell`) returns `CLAIMED` or `RESUME`, begin your next message with that reply's first line, cut right after `repo=<owner/name>`, verbatim.
+6. If a tool reply ends with `LIMIT_WARNING`: commit the current file group, then `submit_cell` if the cell is complete, else `cell_signal release` with `next:`, and end your turn. Never call `next_work` or `next_cell` again.
 
 ## Work
 - Read only what the cell names: `read:` files, plus files you must edit or import. Use line ranges. Do NOT read other cells or the plan.
+- `read_files` shows an outline for files over 400 lines (use start/end; `full:true` if you must). If you release after reading over 8 KB, add `know:` (max 600 chars, `path:lines = fact`).
 - `inputs[].contract` is the truth about other cells. `kind: contract` = code against it with a mock; never wait for or read the provider.
 - Write only inside `allowed_paths`. The gate rejects any change to `cells/**`, `blueprint.yaml`, `BLUEPRINT.md`, `tools/**`, `.github/**`, `acceptance/**`, `docs/decisions.md`.
 - Do not redesign. If a contract is wrong or impossible: make no workaround; call `cell_signal feedback` (what, why, proposed fix), then stop.

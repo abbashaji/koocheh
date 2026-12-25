@@ -2,6 +2,7 @@ name: validate-plan
 
 # The plan must stay a valid DAG. Runs after human merges to main, after the gate's own merges
 # (the gate dispatches it, because merges made with GITHUB_TOKEN do not trigger push events), or by hand.
+# The engine comes from the git tag gate of abbashaji/panel.
 on:
   push:
     branches: [main]
@@ -17,8 +18,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - name: Pinned gate code (tag gate, moved only by the owner)
+        uses: actions/checkout@v4
         with:
-          python-version: "3.12"
-      - run: pip install pyyaml
-      - run: python tools/validate_graph.py --waves
+          repository: abbashaji/panel
+          ref: refs/tags/gate
+          path: gate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        working-directory: gate
+      - run: node gate/engine/validate_graph.ts --root . --waves

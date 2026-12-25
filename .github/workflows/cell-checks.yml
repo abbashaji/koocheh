@@ -11,6 +11,9 @@ name: cell-checks
 #
 # Parallelism changes only where commands run, not which ones: the verdict is green only if the static
 # checks pass and EVERY acceptance command exited 0. A missing result counts as a failure.
+#
+# The engine comes from the git tag gate of abbashaji/panel. Its dependencies are installed in that checkout
+# only, from its lockfile, with --ignore-scripts so that no package lifecycle script runs next to a token.
 
 on:
   workflow_call:
@@ -24,7 +27,7 @@ on:
         type: string
         default: ""
       title:
-        description: PR title (must start with cell(C-NNN):)
+        description: "PR title (must start with cell(C-NNN):, plan(W-NNN): or genesis(I-NNN):)"
         type: string
         required: true
       pr_number:
@@ -54,11 +57,18 @@ jobs:
       matrix: ${{ steps.check.outputs.matrix }}
       runnable: ${{ steps.check.outputs.runnable }}
     steps:
-      - name: Trusted checkout (plan, config, tools)
+      - name: Trusted checkout (plan and config from the default branch)
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
           path: trusted
+          persist-credentials: false
+      - name: Pinned gate code (tag gate, moved only by the owner)
+        uses: actions/checkout@v4
+        with:
+          repository: abbashaji/panel
+          ref: refs/tags/gate
+          path: gate
           persist-credentials: false
       - name: Work checkout (the agent's code, untrusted)
         uses: actions/checkout@v4
@@ -67,10 +77,12 @@ jobs:
           path: work
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
-      - run: pip install pyyaml
+          node-version: "22"
+      - name: Engine dependencies (pinned gate checkout)
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        working-directory: gate
       - name: Static checks
         id: check
         env:
@@ -78,7 +90,7 @@ jobs:
           TITLE: ${{ inputs.title }}
           PREFLIGHT_FLAG: ${{ inputs.preflight && '--preflight' || '' }}
         run: |
-          python trusted/tools/cell_gate.py --mode check \
+          node gate/engine/gate.ts --mode check \
             --trusted trusted --work work \
             --branch "$BRANCH" --title "$TITLE" \
             --base-ref "origin/$DEFAULT_BRANCH" $PREFLIGHT_FLAG \
@@ -100,11 +112,18 @@ jobs:
       max-parallel: 4       # per cell; keep total under your plan's concurrent-job limit
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
-      - name: Trusted checkout (tools)
+      - name: Trusted checkout (plan and config from the default branch)
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
           path: trusted
+          persist-credentials: false
+      - name: Pinned gate code (tag gate, moved only by the owner)
+        uses: actions/checkout@v4
+        with:
+          repository: abbashaji/panel
+          ref: refs/tags/gate
+          path: gate
           persist-credentials: false
       - name: Work checkout (the agent's code, untrusted)
         uses: actions/checkout@v4
@@ -116,15 +135,20 @@ jobs:
         with:
           name: gate-check
           path: check
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: "3.12"
-      - run: pip install pyyaml
+          node-version: "22"
+      - name: Engine dependencies (pinned gate checkout)
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        working-directory: gate
       - name: Project setup (runs inside the work checkout)
         # A project can own this step with .github/blueprint-setup.sh on the default branch (any language).
         # Without it, a Python default applies, so a brand-new repo needs no setup at all.
         run: |
           if [ -f trusted/.github/blueprint-setup.sh ]; then
+            # the job's own command, read here (never through GITHUB_OUTPUT) and passed as an environment variable
+            ACCEPT_CMD="$(jq -r '.cmds[${{ matrix.index }}]' check/check.json)"
+            export ACCEPT_CMD
             cd work && bash ../trusted/.github/blueprint-setup.sh
           else
             cd work
@@ -134,7 +158,7 @@ jobs:
           fi
       - name: Acceptance command
         run: |
-          python trusted/tools/cell_gate.py --mode run-one \
+          node gate/engine/gate.ts --mode run-one \
             --check-file check/check.json --work work \
             --index ${{ matrix.index }} --result results/acc-${{ matrix.index }}.json
       - name: Upload result
@@ -157,16 +181,27 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PR_NUMBER: ${{ inputs.pr_number }}
       HEAD_SHA: ${{ inputs.sha }}
+      PR_TITLE: ${{ inputs.title }}
     steps:
-      - name: Trusted checkout (tools only; the agent's code is never run in this job)
+      - name: Trusted checkout (plan and config; the agent's code is never run in this job)
         uses: actions/checkout@v4
         with:
           ref: ${{ github.event.repository.default_branch }}
+          path: trusted
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - name: Pinned gate code (tag gate, moved only by the owner)
+        uses: actions/checkout@v4
         with:
-          python-version: "3.12"
-      - run: pip install pyyaml
+          repository: abbashaji/panel
+          ref: refs/tags/gate
+          path: gate
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Engine dependencies (pinned gate checkout)
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+        working-directory: gate
       - uses: actions/download-artifact@v4
         with:
           name: gate-check
@@ -180,7 +215,7 @@ jobs:
         id: agg
         continue-on-error: true
         run: |
-          python tools/cell_gate.py --mode aggregate \
+          node gate/engine/gate.ts --mode aggregate \
             --check-file check/check.json --results-dir results --summary summary/output.log
       - name: Fallback summary if the pipeline itself broke
         if: always()
@@ -209,7 +244,7 @@ jobs:
           for attempt in 1 2 3 4 5 6; do
             state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state || echo UNKNOWN)
             if [ "$state" = "MERGED" ]; then merged=1; break; fi
-            if gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --delete-branch --match-head-commit "$HEAD_SHA"; then
+            if gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --subject "$PR_TITLE" --delete-branch --match-head-commit "$HEAD_SHA"; then
               merged=1; break
             fi
             echo "merge attempt $attempt failed; retrying"
