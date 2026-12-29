@@ -1,0 +1,24 @@
+id: C-034
+title: Deliver chat messages between matched phones and expire them
+priority: 4
+goal: |
+  At Tier 4, run ChatSessionManager.exchange over the peer connection, redeliver queued messages on the next contact, and run ExpiryWorker.
+inputs:
+  - from: C-033
+    kind: implementation
+    contract: "SessionOrchestrator exposes session(peerKey) and channel(peerKey)."
+read:
+  - modules/chat/src/main/kotlin/org/koocheh/chat/ChatSessionManager.kt
+  - app/src/main/kotlin/org/koocheh/net/SessionOrchestrator.kt
+allowed_paths:
+  - app/src/main/kotlin/org/koocheh/net/SessionOrchestrator.kt
+  - app/src/main/kotlin/org/koocheh/net/ChatExchange.kt
+  - app/src/test/kotlin/org/koocheh/net/ChatExchangeTest.kt
+  - modules/chat/**
+outputs:
+  - app/src/main/kotlin/org/koocheh/net/ChatExchange.kt
+  - app/src/test/kotlin/org/koocheh/net/ChatExchangeTest.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :app:testDebugUnitTest :modules:chat:testDebugUnitTest"
+notes: |
+  Ephemeral IDs rotate, so give each Tier 4 match a random pair secret exchanged inside the encrypted channel and use it to recognise the peer later without putting anything stable in advertisements.

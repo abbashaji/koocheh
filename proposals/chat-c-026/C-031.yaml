@@ -1,0 +1,24 @@
+id: C-031
+title: Encrypt the peer channel before any disclosure data is sent
+priority: 7
+goal: |
+  Disclosure messages would travel in clear over GATT. Add a PeerChannel wrapper that runs the existing SecureSession ephemeral handshake and then encrypts every message.
+inputs:
+  - from: C-027
+    kind: implementation
+    contract: "core-crypto SecureSession handshake: start(role, ownStatic, peerStaticPublic=null) returns HandshakeState with next(incoming) and session()."
+provides:
+  - "org.koocheh.net.SecureChannel: suspend fun wrap(raw: org.koocheh.transport.PeerChannel, initiator: Boolean, backend: CryptoBackend): org.koocheh.transport.PeerChannel (IOException on failure)"
+read:
+  - modules/core-crypto/src/main/kotlin/org/koocheh/crypto/SecureSession.kt
+  - modules/chat/src/main/kotlin/org/koocheh/chat/ChatSessionManager.kt
+allowed_paths:
+  - app/src/main/kotlin/org/koocheh/net/SecureChannel.kt
+  - app/src/test/kotlin/org/koocheh/net/SecureChannelTest.kt
+outputs:
+  - app/src/main/kotlin/org/koocheh/net/SecureChannel.kt
+  - app/src/test/kotlin/org/koocheh/net/SecureChannelTest.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :app:testDebugUnitTest"
+notes: |
+  Fresh throwaway static key pair per connection. Unauthenticated: an active man-in-the-middle is not stopped; say so in KDoc for the audit.

@@ -1,0 +1,35 @@
+id: C-033
+title: Connect sightings to signals and the hello tiers on both phones
+priority: 5
+goal: |
+  Sighting, one connection, SecureChannel, DisclosureSession on both sides, Tier 0 count on the Signals screen, and Say hello opens that session.
+inputs:
+  - from: C-030
+    kind: implementation
+    contract: "GattResponder(context, scope, onPeer: suspend (PeerChannel) -> Unit)"
+  - from: C-031
+    kind: implementation
+    contract: "org.koocheh.net.SecureChannel.wrap(raw, initiator, backend)"
+  - from: C-032
+    kind: implementation
+    contract: "Discovery runs after unlock."
+provides:
+  - "org.koocheh.net.SessionOrchestrator: sharedCounts: Flow<List<Int>>; session(peerKey): DisclosureSession?; channel(peerKey): PeerChannel?; start(); stop()"
+read:
+  - app/src/main/kotlin/org/koocheh/ServiceLocator.kt
+  - app/src/main/kotlin/org/koocheh/ui/signals/SignalsViewModel.kt
+  - app/src/main/kotlin/org/koocheh/ui/disclosure/DisclosureViewModel.kt
+  - modules/disclosure/src/main/kotlin/org/koocheh/disclosure/DisclosureEngine.kt
+allowed_paths:
+  - app/src/main/kotlin/org/koocheh/net/SessionOrchestrator.kt
+  - app/src/main/kotlin/org/koocheh/ServiceLocator.kt
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+  - app/src/main/kotlin/org/koocheh/ui/nav/AppNavHost.kt
+  - app/src/test/kotlin/org/koocheh/net/SessionOrchestratorTest.kt
+outputs:
+  - app/src/main/kotlin/org/koocheh/net/SessionOrchestrator.kt
+  - app/src/test/kotlin/org/koocheh/net/SessionOrchestratorTest.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :app:assembleDebug :app:testDebugUnitTest"
+notes: |
+  Avoid double connections: only the phone whose current ephemeral ID is lexicographically lower dials. Contexts must match. Debug builds use FakePsiEngine.

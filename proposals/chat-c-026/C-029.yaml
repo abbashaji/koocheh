@@ -1,0 +1,31 @@
+id: C-029
+title: Launch into real screens with PIN setup, unlock and saved profiles
+priority: 7
+goal: |
+  MainActivity currently renders an empty box. Host ui/nav/AppNavHost: first run goes to onboarding, later runs to unlock; PIN creation initializes KeyVault; profiles for Work and Social persist encrypted.
+inputs:
+  - from: C-027
+    kind: implementation
+    contract: "App assembles. Screens exist under app/src/main/kotlin/org/koocheh/ui and take callback interfaces."
+provides:
+  - "org.koocheh.AppRoot: @Composable fun AppRoot() hosts AppNavHost and is the only place screens are wired"
+  - "org.koocheh.data.ProfileRepository: suspend load(ctx: ContextId): Profile?; suspend save(ctx, Profile)"
+read:
+  - app/src/main/kotlin/org/koocheh/MainActivity.kt
+  - app/src/main/kotlin/org/koocheh/ui/nav/AppNavHost.kt
+  - app/src/main/kotlin/org/koocheh/ServiceLocator.kt
+allowed_paths:
+  - app/src/main/kotlin/org/koocheh/MainActivity.kt
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+  - app/src/main/kotlin/org/koocheh/data/ProfileRepository.kt
+  - app/src/main/kotlin/org/koocheh/ui/**
+  - app/src/test/kotlin/org/koocheh/ProfileRepositoryTest.kt
+outputs:
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+  - app/src/main/kotlin/org/koocheh/data/ProfileRepository.kt
+  - app/src/test/kotlin/org/koocheh/ProfileRepositoryTest.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :app:assembleDebug :app:testDebugUnitTest"
+  - cmd: "grep -q AppRoot app/src/main/kotlin/org/koocheh/MainActivity.kt"
+notes: |
+  Store a profile as a peer record under the reserved key __self__ in that context's ContextStore. Never persist the PIN. Invite step accepts any non-empty code until C-035.
