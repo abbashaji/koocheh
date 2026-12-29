@@ -109,3 +109,158 @@ class SessionOrchestrator(
         busy.clear()
     }
 
+    private fun consider(active: CoroutineScope, sighting: Sighting) {
+        val mine = runCatching(ownId).getOrNull() ?: return // locked vault
+        if (compare(mine, sighting.ephemeralId) >= 0 || busy.size >= MAX_PEERS) return
+        val key = hex(sighting.ephemeralId)
+        if (!busy.add(key)) return
+        active.launch {
+            try {
+                withTimeout(HANDSHAKE_MS) {
+                    val secure = SecureChannel.wrap(Patient(link.open(sighting)), true, backend())
+                    closingOnFailure(secure) {
+                        secure.send(hello(mine))
+                        if (parseHello(secure.receive()) == null) throw IOException("context differs")
+                        attach(active, key, secure)
+                    }
+                }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                release(active, key)
+            }
+        }
+    }
+
+    private suspend fun accept(active: CoroutineScope, raw: PeerChannel) {
+        var claimed: String? = null
+        try {
+            withTimeout(HANDSHAKE_MS) {
+                val secure = SecureChannel.wrap(Patient(raw), false, backend())
+                closingOnFailure(secure) {
+                    val key = parseHello(secure.receive()) ?: throw IOException("context differs")
+                    if (peers.value.size >= MAX_PEERS || !busy.add(key)) throw IOException("peer refused")
+                    claimed = key
+                    secure.send(hello(ownId()))
+                    attach(active, key, secure)
+                }
+            }
+        } catch (e: Exception) {
+            claimed?.let { busy.remove(it) }
+            raw.close()
+            currentCoroutineContext().ensureActive()
+        }
+    }
+
+    private suspend fun attach(active: CoroutineScope, key: String, secure: PeerChannel) {
+        val mux = Mux(secure) { lost ->
+            peers.update { it - key }
+            // A lost link may be dialled again; a withdrawal may not.
+            if (lost) release(active, key)
+        }
+        active.launch { mux.pump() }
+        val session = open(mux.disclosure, context)
+        peers.update { it + (key to Peer(session, mux)) }
+        if (mux.isClosed) peers.update { it - key }
+    }
+
+    private fun release(active: CoroutineScope, key: String) {
+        active.launch {
+            delay(retryMs)
+            busy.remove(key)
+        }
+    }
+
+    private fun hello(id: EphemeralId): ByteArray = "${context.name}|${hex(id)}".encodeToByteArray()
+
+    /** The peer's key, or null when the hello is malformed or for another context. */
+    private fun parseHello(bytes: ByteArray): String? {
+        val parts = bytes.decodeToString().split('|')
+        val valid = parts.size == 2 && parts[0] == context.name && HEX.matches(parts[1])
+        return if (valid) parts[1] else null
+    }
+
+    private suspend fun <T> closingOnFailure(channel: PeerChannel, block: suspend () -> T): T {
+        var done = false
+        try {
+            return block().also { done = true }
+        } finally {
+            if (!done) channel.close()
+        }
+    }
+
+    /**
+     * The radio channels give up after some seconds of silence, but a person may take much longer to
+     * say hello. Sits below [SecureChannel], which would close the link on such a timeout.
+     */
+    private class Patient(private val raw: PeerChannel) : PeerChannel by raw {
+        override suspend fun receive(): ByteArray {
+            while (true) {
+                try {
+                    return raw.receive()
+                } catch (e: TimeoutCancellationException) {
+                    currentCoroutineContext().ensureActive()
+                }
+            }
+        }
+    }
+
+    /** One byte in front of each message separates disclosure traffic from application traffic. */
+    private class Mux(private val secure: PeerChannel, private val onClose: (lost: Boolean) -> Unit) {
+        private val closed = AtomicBoolean()
+        private val toDisclosure = Channel<ByteArray>(INBOX)
+        private val toApp = Channel<ByteArray>(INBOX)
+
+        @Volatile
+        private var lost = false
+
+        val isClosed: Boolean get() = closed.get()
+
+        val disclosure = object : DisclosureChannel {
+            override suspend fun send(bytes: ByteArray) = secure.send(byteArrayOf(DISCLOSURE) + bytes)
+            override suspend fun receive(): ByteArray = toDisclosure.receive()
+            override fun close() = this@Mux.close()
+        }
+
+        val app: PeerChannel = object : PeerChannel {
+            override suspend fun send(bytes: ByteArray) = secure.send(byteArrayOf(APP) + bytes)
+            override suspend fun receive(): ByteArray = toApp.receive()
+            override fun close() = this@Mux.close()
+        }
+
+        suspend fun pump() {
+            try {
+                while (true) {
+                    val frame = secure.receive()
+                    val inbox = when (frame.firstOrNull()) {
+                        DISCLOSURE -> toDisclosure
+                        APP -> toApp
+                        else -> throw IOException("unknown frame")
+                    }
+                    if (!inbox.trySend(frame.copyOfRange(1, frame.size)).isSuccess) throw IOException("inbox full")
+                }
+            } catch (e: IOException) {
+                lost = true
+            } finally {
+                // The disclosure session reads the end of its inbox, wipes, and then closes the link.
+                toDisclosure.close()
+                toApp.close()
+            }
+        }
+
+        fun close() {
+            if (!closed.compareAndSet(false, true)) return
+            toDisclosure.close()
+            toApp.close()
+            secure.close()
+            onClose(lost)
+        }
+    }
+
+    private companion object {
+        val HEX = Regex("[0-9a-f]{2,128}")
+
+        fun hex(id: EphemeralId): String = id.bytes.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+        fun compare(a: EphemeralId, b: EphemeralId): Int = hex(a).compareTo(hex(b))
+    }
+}
