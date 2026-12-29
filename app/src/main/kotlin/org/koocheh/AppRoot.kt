@@ -1,7 +1,10 @@
 package org.koocheh
 
+import android.bluetooth.BluetoothAdapter
+import android.bluetooth.BluetoothManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -10,6 +13,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
@@ -17,6 +24,7 @@ import androidx.compose.ui.res.stringResource
 import java.io.ByteArrayOutputStream
 import org.koocheh.model.AgeRange
 import org.koocheh.model.InterestTag
+import org.koocheh.model.ScanMode
 import org.koocheh.model.Profile
 import org.koocheh.security.PhotoSanitizer
 import org.koocheh.ui.profile.ProfileContext
@@ -85,11 +93,15 @@ fun AppRoot() {
     val startRoute = remember {
         if (ServiceLocator.keyVault.isInitialized()) Routes.LOCK else Routes.ONBOARDING
     }
+    // Counts unlocks, so that every unlock after a lock starts discovery again.
+    var unlocks by rememberSaveable { mutableIntStateOf(0) }
+    val onUnlocked: () -> Unit = { unlocks++ }
+    DiscoveryStarter(unlocks)
     AppNavHost(
         startRoute = startRoute,
         externalScreens = mapOf<String, @Composable (NavHostController) -> Unit>(
-            Routes.ONBOARDING to { nav -> OnboardingRoute(nav) },
-            Routes.LOCK to { nav -> LockRoute(nav) },
+            Routes.ONBOARDING to { nav -> OnboardingRoute(nav, onUnlocked) },
+            Routes.LOCK to { nav -> LockRoute(nav, onUnlocked) },
             Routes.PROFILE to { _ -> ProfileRoute() },
             Routes.SETTINGS to { nav -> SettingsRoute(nav) },
             Routes.SECURITY to { _ -> SecurityRoute() },
@@ -103,8 +115,44 @@ fun AppRoot() {
     )
 }
 
+/**
+ * After an unlock: asks for permissions, then for Bluetooth to be turned on, then starts the
+ * foreground service. A refusal leaves the app usable without discovery until the next unlock.
+ */
 @Composable
-private fun OnboardingRoute(nav: NavHostController) {
+private fun DiscoveryStarter(unlocks: Int) {
+    val context = LocalContext.current
+    fun adapter(): BluetoothAdapter? = context.getSystemService(BluetoothManager::class.java)?.adapter
+    fun startIfReady() {
+        if (!isUnlocked() || !BluetoothPermissions.radioGranted(context)) return
+        if (adapter()?.isEnabled != true) return
+        val mode = ScanMode.entries.firstOrNull { it.name == "BALANCED" } ?: ScanMode.entries.first()
+        DiscoveryForegroundService.start(context, mode)
+    }
+    val enableBluetooth = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { startIfReady() }
+    fun enableThenStart() {
+        if (!isUnlocked() || !BluetoothPermissions.radioGranted(context)) return
+        val adapter = adapter() ?: return
+        if (adapter.isEnabled) {
+            startIfReady()
+        } else {
+            runCatching { enableBluetooth.launch(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE)) }
+        }
+    }
+    val permissions = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { enableThenStart() }
+    LaunchedEffect(unlocks) {
+        if (unlocks == 0 || !isUnlocked()) return@LaunchedEffect
+        val missing = BluetoothPermissions.missing(context)
+        if (missing.isEmpty()) enableThenStart() else permissions.launch(missing)
+    }
+}
+
+@Composable
+private fun OnboardingRoute(nav: NavHostController, onUnlocked: () -> Unit) {
     val scope = rememberCoroutineScope()
     OnboardingScreen(invites, secureWindow, onPinCreated = { pin ->
         scope.launch {
@@ -122,6 +170,7 @@ private fun OnboardingRoute(nav: NavHostController) {
                 }
             }
             if (created) {
+                onUnlocked()
                 nav.navigate(Routes.SIGNALS) { popUpTo(Routes.ONBOARDING) { inclusive = true } }
                 nav.navigate(Routes.PROFILE)
             } else {
@@ -132,12 +181,15 @@ private fun OnboardingRoute(nav: NavHostController) {
 }
 
 @Composable
-private fun LockRoute(nav: NavHostController) {
+private fun LockRoute(nav: NavHostController, onUnlocked: () -> Unit) {
     UnlockScreen(
         vault = unlockVault,
         decoyGate = decoyGate,
         secureWindow = secureWindow,
-        onRouted = { nav.navigate(Routes.SIGNALS) { popUpTo(Routes.LOCK) { inclusive = true } } },
+        onRouted = {
+            onUnlocked()
+            nav.navigate(Routes.SIGNALS) { popUpTo(Routes.LOCK) { inclusive = true } }
+        },
         onStartSetup = { nav.navigate(Routes.ONBOARDING) { popUpTo(Routes.LOCK) { inclusive = true } } },
     )
 }
