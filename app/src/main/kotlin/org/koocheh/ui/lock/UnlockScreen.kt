@@ -14,11 +14,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import org.koocheh.ui.UiCopy
 
 /** Local mirror of org.koocheh.storage.UnlockResult. */
@@ -29,7 +31,7 @@ enum class GateMode { REAL, DECOY, LOCKED }
 
 /** Adapter over org.koocheh.storage.KeyVault.unlock(pin). */
 interface UnlockVault {
-    fun unlock(pin: CharArray): UnlockOutcome
+    suspend fun unlock(pin: CharArray): UnlockOutcome
 }
 
 /** Adapter over org.koocheh.security.DecoyGate.route(result). */
@@ -48,6 +50,8 @@ fun UnlockScreen(
     var pin by remember { mutableStateOf("") }
     var wiped by remember { mutableStateOf(false) }
     var showError by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     if (wiped) {
         FreshInstallScreen(onStartSetup)
@@ -70,18 +74,22 @@ fun UnlockScreen(
         Button(
             onClick = {
                 val chars = pin.toCharArray()
-                val result = vault.unlock(chars)
-                chars.fill('\u0000')
                 pin = ""
-                val mode = decoyGate.route(result)
-                when (result) {
-                    UnlockOutcome.WIPED -> wiped = true
-                    UnlockOutcome.WRONG -> showError = true
-                    else -> onRouted(mode)
+                busy = true
+                scope.launch {
+                    val result = vault.unlock(chars)
+                    chars.fill('\u0000')
+                    busy = false
+                    val mode = decoyGate.route(result)
+                    when (result) {
+                        UnlockOutcome.WIPED -> wiped = true
+                        UnlockOutcome.WRONG -> showError = true
+                        else -> onRouted(mode)
+                    }
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = pin.isNotEmpty(),
+            enabled = pin.isNotEmpty() && !busy,
         ) { Text(UiCopy.UNLOCK_ACTION) }
     }
 }

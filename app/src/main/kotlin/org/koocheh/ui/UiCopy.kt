@@ -54,6 +54,12 @@ object UiCopy {
     const val PHOTO_NOTE = "Off by default. A photo can identify you."
     const val PHOTO_PICK = "Choose photo"
     const val PROFILE_SAVE = "Save"
+    const val PROFILE_SAVED = "Saved."
+    const val PROFILE_INCOMPLETE = "Enter a nickname and choose an age range."
+    const val SAVE_FAILED = "Could not save. Please try again."
+    const val PHOTO_ADDED = "A photo is selected."
+    const val PIN_SET_DONE = "PIN set."
+    const val PIN_SET_FAILED = "That PIN could not be used. Try a different one."
     const val MAX_TAGS = 10
     const val MAX_LINE = 140
 
