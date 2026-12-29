@@ -1,0 +1,31 @@
+id: C-035
+title: Invite activation with a trusted issuer chain and QR
+priority: 3
+goal: |
+  Today any self-signed invite verifies and used codes are forgotten on restart. An invite must chain to the founder public key built into the app; used nonces persist; members issue invites by QR.
+inputs:
+  - from: C-029
+    kind: implementation
+    contract: "Onboarding InviteStep uses InviteActivationCallback, currently permissive."
+after: [C-034]
+read:
+  - modules/invites/src/main/kotlin/org/koocheh/invites/InviteIssuer.kt
+  - modules/invites/src/main/kotlin/org/koocheh/invites/InviteVerifier.kt
+  - modules/invites/src/main/kotlin/org/koocheh/invites/QrCodec.kt
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+allowed_paths:
+  - modules/invites/**
+  - app/src/main/kotlin/org/koocheh/ui/invite/InviteScreens.kt
+  - app/src/main/kotlin/org/koocheh/ui/onboarding/OnboardingScreen.kt
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+  - app/build.gradle.kts
+  - app/src/main/AndroidManifest.xml
+  - app/src/test/kotlin/org/koocheh/InviteFlowTest.kt
+outputs:
+  - app/src/main/kotlin/org/koocheh/ui/invite/InviteScreens.kt
+  - app/src/test/kotlin/org/koocheh/InviteFlowTest.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :app:assembleDebug :app:testDebugUnitTest :modules:invites:testDebugUnitTest"
+notes: |
+  Newcomer shows a key QR; member replies with a single-use 7-day context-bound invite carrying its own invite chain (max depth 8). Verify every link back to BuildConfig.FOUNDER_KEY (Gradle property koocheh.founderKey). A founder build (koocheh.founder=true, default false) skips activation and shows its public key so the owner can set koocheh.founderKey.
+  QR scanning: com.journeyapps:zxing-android-embedded:4.3.0 (adds CAMERA only). Test that a self-signed invite is rejected.

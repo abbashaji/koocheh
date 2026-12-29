@@ -1,0 +1,32 @@
+id: C-037
+title: Add tiered photo reveal, pilot consent and export, and APK sharing
+priority: 2
+goal: |
+  Optional photo per context (off by default, metadata stripped, blurred then clear by tier). Settings offers pilot consent, local metrics export, experiment toggles, sharing the installed APK and the signing fingerprint.
+inputs:
+  - from: C-036
+    kind: implementation
+    contract: "AppRoot wiring is stable."
+read:
+  - modules/security/src/main/kotlin/org/koocheh/security/PhotoSanitizer.kt
+  - modules/pilot/src/main/kotlin/org/koocheh/pilot/PilotExporter.kt
+  - modules/invites/src/main/kotlin/org/koocheh/invites/ApkShare.kt
+  - app/src/main/kotlin/org/koocheh/ui/settings/SettingsScreen.kt
+allowed_paths:
+  - app/src/main/kotlin/org/koocheh/ui/profile/ProfileEditorScreen.kt
+  - app/src/main/kotlin/org/koocheh/data/PhotoStore.kt
+  - app/src/main/kotlin/org/koocheh/ui/settings/SettingsScreen.kt
+  - app/src/main/kotlin/org/koocheh/ui/settings/PilotScreen.kt
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+  - app/src/main/kotlin/org/koocheh/net/SessionOrchestrator.kt
+  - app/src/test/kotlin/org/koocheh/PhotoStoreTest.kt
+  - app/src/test/kotlin/org/koocheh/PilotWiringTest.kt
+outputs:
+  - app/src/main/kotlin/org/koocheh/data/PhotoStore.kt
+  - app/src/main/kotlin/org/koocheh/ui/settings/PilotScreen.kt
+  - app/src/test/kotlin/org/koocheh/PhotoStoreTest.kt
+  - app/src/test/kotlin/org/koocheh/PilotWiringTest.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :app:assembleDebug :app:testDebugUnitTest"
+notes: |
+  System photo picker, no storage permission; downscale each image to at most 1500 bytes. Record nothing before consent; export is user-initiated with no identifiers.

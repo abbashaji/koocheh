@@ -1,0 +1,27 @@
+id: C-032
+title: Ask for permissions and run discovery in the foreground service
+priority: 6
+goal: |
+  Nothing requests runtime permissions or starts the service or advertising. After unlock, request them, start scanning and advertising, and stop on lock or wipe.
+inputs:
+  - from: C-029
+    kind: implementation
+    contract: "org.koocheh.AppRoot is where screens and unlock events are wired."
+read:
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+  - app/src/main/kotlin/org/koocheh/DiscoveryForegroundService.kt
+  - app/src/main/kotlin/org/koocheh/ServiceLocator.kt
+allowed_paths:
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+  - app/src/main/kotlin/org/koocheh/BluetoothPermissions.kt
+  - app/src/main/kotlin/org/koocheh/DiscoveryForegroundService.kt
+  - app/src/main/kotlin/org/koocheh/ServiceLocator.kt
+  - app/src/main/AndroidManifest.xml
+outputs:
+  - app/src/main/kotlin/org/koocheh/BluetoothPermissions.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :app:assembleDebug :app:testDebugUnitTest"
+  - cmd: "grep -q DiscoveryForegroundService.start app/src/main/kotlin/org/koocheh/AppRoot.kt"
+  - cmd: "sh -c '! grep -q android.permission.INTERNET app/src/main/AndroidManifest.xml'"
+notes: |
+  API 31+: BLUETOOTH_SCAN, ADVERTISE, CONNECT. API 33+: POST_NOTIFICATIONS. API 30 and below: ACCESS_FINE_LOCATION. Handle denial and Bluetooth off without crashing.

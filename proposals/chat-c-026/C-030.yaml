@@ -1,0 +1,22 @@
+id: C-030
+title: Two-way GATT channel so a phone can also answer a peer
+priority: 7
+goal: |
+  Only the client side exposes PeerChannel; GattResponder is request/response and is never started. Give the server side a PeerChannel so both ends can run the same protocol.
+inputs:
+  - from: C-027
+    kind: implementation
+    contract: "modules/transport-ble compiles; PeerChannel has suspend send, suspend receive, close."
+provides:
+  - "class GattResponder(context: Context, scope: CoroutineScope, onPeer: suspend (PeerChannel) -> Unit): start(), stop()"
+read:
+  - modules/transport-ble/src/main/kotlin/org/koocheh/transport/GattExchange.kt
+  - modules/transport-ble/src/main/kotlin/org/koocheh/transport/GattResponder.kt
+allowed_paths:
+  - modules/transport-ble/**
+outputs:
+  - modules/transport-ble/src/test/kotlin/org/koocheh/transport/FramingTest.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :modules:transport-ble:testDebugUnitTest"
+notes: |
+  Server may send unprompted notifications after the client subscribes. Handle several framed messages per connection and default MTU 23. One onPeer call per connection; close on disconnect. Max 4096 bytes per message.
