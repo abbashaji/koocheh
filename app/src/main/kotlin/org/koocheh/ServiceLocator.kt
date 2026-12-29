@@ -380,12 +380,10 @@ object ServiceLocator {
             SodiumPinKdf(),
             KeystoreMasterKeyWrapper(),
             FileVaultStorage(File(ctx.noBackupFilesDir, "vault.bin")),
-        ) { SecureStore.deleteAllFiles(ctx) }.also { v ->
-            v.addLockListener {
-                advertising?.cancel()
-                advertising = null
-            }
-        }
+        ) {
+            SecureStore.deleteAllFiles(ctx)
+            stopRadio()
+        }.also { v -> v.addLockListener { stopRadio() } }
     }
 
     val secureStore: SecureStore by lazy { SecureStore(context(), keyVault) }
@@ -416,6 +414,18 @@ object ServiceLocator {
         ).start()
     }
 
+    fun stopAdvertising() {
+        advertising?.cancel()
+        advertising = null
+    }
+
+    /** Ends advertising, scanning and the foreground service. Used on lock and wipe. */
+    private fun stopRadio() {
+        stopAdvertising()
+        runCatching { discoveryService.stop() }
+        appContext?.let { runCatching { DiscoveryForegroundService.stop(it) } }
+    }
+
     // Stores, trackers and chats belong to one context each, so they are asked for per context.
     fun disclosureEngine(context: ContextId, local: LocalDisclosure): DisclosureEngine =
         stack.disclosureEngine(context, local)
@@ -431,7 +441,7 @@ object ServiceLocator {
         val ctx = context()
         val real = RealPanicWipe(
             { keyVault.destroyAll() },
-            { discoveryService.stop() },
+            { stopRadio() },
             { ctx.getSystemService(NotificationManager::class.java)?.cancelAll() },
             { finishTasks(ctx) },
             { finishTasks(ctx) },

@@ -20,19 +20,24 @@ class DiscoveryForegroundService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopScanning()
+        startPending = false
+        // Refused if a permission was revoked in the meantime.
+        val foreground = runCatching { startInForeground() }.isSuccess
+        // A lock or wipe can arrive between start() and this call.
+        if (!foreground || !wanted) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        startInForeground()
-
         val requested = intent?.getStringExtra(EXTRA_MODE)
         val mode = ScanMode.entries.firstOrNull { it.name == requested }
         if (mode != null) {
-            ServiceLocator.discoveryService.start(mode)
+            // Bluetooth may be off or unavailable; neither may crash the app.
+            runCatching {
+                ServiceLocator.discoveryService.start(mode)
+                ServiceLocator.startAdvertising()
+            }
         }
         return START_NOT_STICKY
     }
@@ -43,7 +48,8 @@ class DiscoveryForegroundService : Service() {
     }
 
     private fun stopScanning() {
-        ServiceLocator.discoveryService.stop()
+        ServiceLocator.stopAdvertising()
+        runCatching { ServiceLocator.discoveryService.stop() }
     }
 
     private fun startInForeground() {
@@ -77,18 +83,29 @@ class DiscoveryForegroundService : Service() {
         private const val CHANNEL_ID = "background"
         private const val NOTIFICATION_ID = 1
         private const val EXTRA_MODE = "mode"
-        private const val ACTION_STOP = "org.koocheh.action.STOP"
+
+        @Volatile
+        private var wanted = false
+
+        @Volatile
+        private var startPending = false
 
         fun start(context: Context, mode: ScanMode) {
             val intent = Intent(context, DiscoveryForegroundService::class.java)
                 .putExtra(EXTRA_MODE, mode.name)
-            context.startForegroundService(intent)
+            wanted = true
+            startPending = true
+            // The system refuses this if the app has left the foreground.
+            runCatching { context.startForegroundService(intent) }
+                .onFailure { startPending = false }
         }
 
         fun stop(context: Context) {
-            val intent = Intent(context, DiscoveryForegroundService::class.java)
-                .setAction(ACTION_STOP)
-            context.startService(intent)
+            wanted = false
+            // Stopping before startForeground() ran would crash; onStartCommand stops itself then.
+            if (!startPending) {
+                context.stopService(Intent(context, DiscoveryForegroundService::class.java))
+            }
         }
     }
 }
