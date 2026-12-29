@@ -19,7 +19,17 @@ android {
         resValue("string", "app_label", prop("koocheh.appLabel"))
     }
 
+    // [UNVERIFIED] Reproducible builds: no Play-signed dependency block in the APK.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+
     buildTypes {
+        // [UNVERIFIED] Reproducible builds: no git information in the output.
+        configureEach {
+            vcsInfo.include = false
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -69,6 +79,8 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation(libs.androidx.navigation.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
 
     // FakePsiEngine is insecure: debug builds only. Release has no PSI engine until a library is chosen.
     debugImplementation(testFixtures(project(":modules:core-psi")))

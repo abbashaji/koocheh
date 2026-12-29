@@ -1,17 +1,35 @@
+// Android library because lazysodium-android and JNA ship as AARs.
 plugins {
-    kotlin("jvm")
+    id("com.android.library")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "org.koocheh.crypto"
+    compileSdk = 34
+
+    defaultConfig {
+        minSdk = 26
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
 }
 
 dependencies {
     implementation(project(":modules:core-model"))
-    // [UNVERIFIED] lazysodium-android ships as an AAR. Resolving it from this JVM module,
-    // and running its native library in unit tests, has not been checked. Tests in this
-    // module use a JDK-backed CryptoBackend and never load the native library.
-    implementation(libs.lazysodium.android)
-    implementation(libs.jna)
-    testImplementation(kotlin("test"))
-}
+    // [UNVERIFIED] Unit tests use a JDK-backed CryptoBackend and never load the native library.
+    implementation(libs.lazysodium.android) {
+        exclude(group = "net.java.dev.jna", module = "jna")
+    }
+    implementation("${libs.jna.get().module}:${libs.jna.get().versionConstraint.requiredVersion}@aar")
 
-tasks.test {
-    useJUnitPlatform()
+    testImplementation(libs.junit)
+    testImplementation(kotlin("test-junit"))
 }
