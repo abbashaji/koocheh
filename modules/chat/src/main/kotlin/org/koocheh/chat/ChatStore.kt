@@ -34,6 +34,7 @@ internal fun ContextStore.asPort(): MessagePort = object : MessagePort {
 
 internal const val KIND_MSG = 0
 internal const val KIND_ACK = 1
+internal const val KIND_PAIR = 2
 
 @Serializable
 internal data class ChatRecord(
@@ -43,6 +44,8 @@ internal data class ChatRecord(
     val sentAtMs: Long = 0,
     val expiresAtMs: Long,
     val mine: Boolean = false,
+    /** Pair records only: the withdrawal still has to be told to the peer. */
+    val withdrawn: Boolean = false,
 )
 
 /** Append-only record log per peer. Undecodable records are dropped. */

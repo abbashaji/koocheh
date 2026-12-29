@@ -1,10 +1,13 @@
 package org.koocheh.chat
 
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koocheh.crypto.SecureSession
 import org.koocheh.model.Clock
 import org.koocheh.storage.ContextStore
@@ -37,17 +40,68 @@ class ChatService internal constructor(
     private val changes = MutableStateFlow(0L)
     private val withdrawn = ConcurrentHashMap.newKeySet<String>()
 
+    /** Current peer key to the key its conversation is stored under. */
+    private val aliases = ConcurrentHashMap<String, String>()
+    private val pairing = Mutex()
+
+    private fun conv(peerKey: String) = aliases[peerKey] ?: peerKey
+
+    /** Secrets shared with earlier matches, used to recognise them under a new id. */
+    suspend fun pairSecrets(): List<ByteArray> =
+        pairing.withLock { livePairs() }.map { Base64.getDecoder().decode(it.id) }
+
+    /** Remembers [secret] as the one shared with the peer now known as [peerKey]. */
+    suspend fun pair(peerKey: String, secret: ByteArray) {
+        val id = Base64.getEncoder().encodeToString(secret)
+        val c = conv(peerKey)
+        val t = now()
+        rewritePairs { old ->
+            old.filter { it.id != id && it.text != c }.takeLast(MAX_PAIRS - 1) +
+                ChatRecord(KIND_PAIR, id, c, t, t + DEFAULT_EXPIRY_MS)
+        }
+    }
+
+    /** The owner of [secret] is now known as [peerKey]. False if the secret is unknown or expired. */
+    suspend fun resume(peerKey: String, secret: ByteArray): Boolean {
+        val id = Base64.getEncoder().encodeToString(secret)
+        var found: String? = null
+        rewritePairs { old ->
+            old.map {
+                if (it.id != id) return@map it
+                found = it.text
+                it.copy(expiresAtMs = now() + DEFAULT_EXPIRY_MS)
+            }
+        }
+        val c = found ?: return false
+        if (c == peerKey) aliases.remove(peerKey) else aliases[peerKey] = c
+        changed()
+        return true
+    }
+
+    private suspend fun livePairs(): List<ChatRecord> {
+        val t = now()
+        return repo.records(PAIRS).filter { it.kind == KIND_PAIR && it.expiresAtMs > t }
+    }
+
+    private suspend fun rewritePairs(change: (List<ChatRecord>) -> List<ChatRecord>) = pairing.withLock {
+        val next = change(livePairs())
+        repo.delete(PAIRS)
+        next.forEach { repo.append(PAIRS, it) }
+    }
+
+    private suspend fun forgetPair(c: String) = rewritePairs { old -> old.filter { it.text != c } }
+
     suspend fun send(peerKey: String, text: String) {
         require(text.isNotEmpty() && text.toByteArray(Charsets.UTF_8).size <= MAX_TEXT_BYTES) {
             "message empty or too long"
         }
         val t = now()
-        repo.append(peerKey, ChatRecord(KIND_MSG, ids(), text, t, t + expiryMs, mine = true))
+        repo.append(conv(peerKey), ChatRecord(KIND_MSG, ids(), text, t, t + expiryMs, mine = true))
         changed()
     }
 
     fun conversation(peerKey: String): Flow<List<ChatMessage>> =
-        changes.map { load(peerKey) }
+        changes.map { load(conv(peerKey)) }
 
     suspend fun purgeExpired() {
         repo.purge(now())
@@ -56,8 +110,10 @@ class ChatService internal constructor(
 
     /** Local withdrawal: delete the conversation and tell the peer at next contact. */
     suspend fun withdraw(peerKey: String) {
-        repo.delete(peerKey)
-        withdrawn.add(peerKey)
+        val c = conv(peerKey)
+        repo.delete(c)
+        withdrawn.add(c)
+        rewritePairs { old -> old.map { if (it.text == c) it.copy(withdrawn = true) else it } }
         changed()
     }
 
@@ -76,12 +132,13 @@ class ChatService internal constructor(
 
     override suspend fun outgoing(peerKey: String, session: SecureSession): List<MessageEnvelope> {
         val t = now()
-        if (peerKey in withdrawn) {
+        val c = conv(peerKey)
+        if (c in withdrawn || pairing.withLock { livePairs() }.any { it.text == c && it.withdrawn }) {
             return listOf(
                 MessageEnvelope.of(EnvelopeKind.WITHDRAW, ids(), t, t, session.encrypt(ByteArray(0))),
             )
         }
-        val recs = repo.records(peerKey)
+        val recs = repo.records(c)
         val acked = recs.filter { it.kind == KIND_ACK }.map { it.id }.toSet()
         return recs
             .filter { it.kind == KIND_MSG && it.mine && it.id !in acked && it.expiresAtMs > t }
@@ -96,10 +153,13 @@ class ChatService internal constructor(
 
     override suspend fun delivered(peerKey: String, envelope: MessageEnvelope) {
         when (envelope.kind) {
-            EnvelopeKind.WITHDRAW -> withdrawn.remove(peerKey)
+            EnvelopeKind.WITHDRAW -> {
+                withdrawn.remove(conv(peerKey))
+                forgetPair(conv(peerKey))
+            }
             EnvelopeKind.MESSAGE -> {
                 repo.append(
-                    peerKey,
+                    conv(peerKey),
                     ChatRecord(KIND_ACK, envelope.id, expiresAtMs = envelope.expiresAtMs, mine = true),
                 )
             }
@@ -120,7 +180,8 @@ class ChatService internal constructor(
         when (envelope.kind) {
             EnvelopeKind.FIN -> return true
             EnvelopeKind.WITHDRAW -> {
-                repo.delete(peerKey)
+                repo.delete(conv(peerKey))
+                forgetPair(conv(peerKey))
                 changed()
             }
             EnvelopeKind.MESSAGE -> {
@@ -128,14 +189,14 @@ class ChatService internal constructor(
                 // A peer can never keep a message longer than the default lifetime.
                 val expires = minOf(envelope.expiresAtMs, t + DEFAULT_EXPIRY_MS)
                 if (expires <= t) return false
-                if (repo.records(peerKey).any { it.id == envelope.id }) return false
+                if (repo.records(conv(peerKey)).any { it.id == envelope.id }) return false
                 val text = try {
                     String(plain, Charsets.UTF_8)
                 } catch (e: Exception) {
                     return false
                 }
                 repo.append(
-                    peerKey,
+                    conv(peerKey),
                     ChatRecord(KIND_MSG, envelope.id, text, minOf(envelope.sentAtMs, t), expires),
                 )
                 changed()
@@ -145,6 +206,12 @@ class ChatService internal constructor(
     }
 
     companion object {
+        /** Matches remembered at once. */
+        const val MAX_PAIRS = 8
+
+        /** Storage key of the pair records; peer keys are hex, so it cannot collide. */
+        private const val PAIRS = "#pairs"
+
         fun create(store: ContextStore, sealer: MessageSealer, clock: Clock): ChatService =
             ChatService(ChatStore(store.asPort(), sealer), { clock.nowMs() })
     }
