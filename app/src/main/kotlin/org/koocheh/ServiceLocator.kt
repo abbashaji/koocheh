@@ -10,11 +10,14 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -48,6 +51,7 @@ import org.koocheh.model.InterestTag
 import org.koocheh.model.Profile
 import org.koocheh.model.Sighting
 import org.koocheh.model.SystemClock
+import org.koocheh.net.SessionOrchestrator
 import org.koocheh.psi.PsiEngine
 import org.koocheh.psi.PsiSession
 import org.koocheh.psi.RevealLevel
@@ -59,6 +63,7 @@ import org.koocheh.storage.SecureStore
 import org.koocheh.storage.SodiumPinKdf
 import org.koocheh.transport.BleDiscoveryService
 import org.koocheh.transport.GattPeerLink
+import org.koocheh.transport.GattResponder
 import org.koocheh.transport.PeerChannel
 import org.koocheh.transport.PeerDirectory
 import org.koocheh.transport.PeerLink
@@ -135,6 +140,9 @@ internal object EnumAgeRangeCodec : AgeRangeCodec {
 }
 
 private const val DAY_MS = 86_400_000L
+
+/** The one context that is advertised and matched; chat uses the same one. */
+internal val ACTIVE_CONTEXT = ContextId.SOCIAL
 
 internal fun epochDay(nowMs: Long): Int = Math.floorDiv(nowMs, DAY_MS).toInt()
 
@@ -306,8 +314,17 @@ internal class AppStack(
         context: ContextId,
         local: LocalDisclosure,
     ): DisclosureSession {
-        val channel = ChannelAdapter(link.open(sighting))
-        val session = disclosureEngine(context, local).open(channel, context)
+        return openOn(ChannelAdapter(link.open(sighting)), context, local)
+    }
+
+    /** Runs the disclosure tiers over an already open channel and feeds familiar strangers. */
+    fun openOn(channel: ChannelPort, context: ContextId, local: LocalDisclosure): DisclosureSession {
+        // A lock can fail the store wipe of a closing session; that must not crash the app.
+        val quiet = CoroutineScope(scope.coroutineContext + CoroutineExceptionHandler { _, _ -> })
+        val engine = DisclosureEngine(
+            commitments, psiPort, DisclosureStoreAdapter(storeFor(context)), local, EnumAgeRangeCodec, quiet,
+        )
+        val session = engine.open(channel, context)
         feed.attach(context, familiar(context), session)
         return session
     }
@@ -361,6 +378,9 @@ object ServiceLocator {
     @Volatile
     private var advertising: Job? = null
 
+    @Volatile
+    private var orchestrating: SessionOrchestrator? = null
+
     /** Set when a real PSI library has been chosen; otherwise see [resolvePsiEngine]. */
     @Volatile
     var realPsiEngineFactory: (() -> PsiEngine)? = null
@@ -406,17 +426,45 @@ object ServiceLocator {
 
     val peerLink: PeerLink by lazy { GattPeerLink(context(), peerDirectory, RadioCapabilities(bluetoothAdapter)) }
 
-    /** Advertises the current id of each context and re-advertises at every rotation instant. */
-    fun startAdvertising(contexts: List<ContextId> = ContextId.entries) {
+    val orchestrator: SessionOrchestrator by lazy {
+        SessionOrchestrator(
+            sightings = flow { emitAll(discoveryService.sightings) },
+            link = object : PeerLink {
+                override suspend fun open(sighting: Sighting) = peerLink.open(sighting)
+            },
+            listen = { onPeer ->
+                val responder = GattResponder(context(), appScope, onPeer).also { it.start() }
+                responder::stop
+            },
+            ownId = { stack.ids.current(ACTIVE_CONTEXT, SystemClock.nowMs()) },
+            context = ACTIVE_CONTEXT,
+            backend = { LazySodiumBackend() },
+            open = { channel, context ->
+                val profile = checkNotNull(profiles.load(context)) { "no profile" }
+                val threshold = settingsRepository.load().scan.tier0Threshold
+                stack.openOn(channel, context, localDisclosure(profile, threshold))
+            },
+            scope = appScope,
+        )
+    }
+
+    /**
+     * Advertises the current id of each context, re-advertises at every rotation instant, and
+     * connects to peers.
+     */
+    fun startAdvertising(contexts: List<ContextId> = listOf(ACTIVE_CONTEXT)) {
         advertising?.cancel()
         advertising = AdvertisedIdRotator(
             stack.ids, { slot, id -> bleDiscovery.setAdvertisedId(slot, id) }, contexts, SystemClock, appScope,
         ).start()
+        orchestrating = orchestrator.also { it.start() }
     }
 
     fun stopAdvertising() {
         advertising?.cancel()
         advertising = null
+        orchestrating?.stop()
+        orchestrating = null
     }
 
     /** Ends advertising, scanning and the foreground service. Used on lock and wipe. */

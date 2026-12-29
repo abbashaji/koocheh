@@ -71,6 +71,8 @@ fun AppNavHost(
     startRoute: String,
     externalScreens: Map<String, @Composable (NavHostController) -> Unit>,
     signalsViewModel: () -> SignalsViewModel,
+    /** Picks the peer to greet; false when nobody is connected any more. */
+    selectHello: () -> Boolean,
     disclosureViewModel: () -> DisclosureViewModel,
     chatService: () -> ChatService,
     helloPeerKey: () -> String,
@@ -94,7 +96,11 @@ fun AppNavHost(
                         TextButton(onClick = { navController.navigate(Routes.PROFILE) }) { Text(UiCopy.PROFILE_TITLE) }
                         TextButton(onClick = { navController.navigate(Routes.SETTINGS) }) { Text(UiCopy.SETTINGS_TITLE) }
                     }
-                    SignalsScreen(vm, onSayHello = { navController.navigate(Routes.HELLO) }, Modifier.weight(1f))
+                    SignalsScreen(
+                        vm,
+                        onSayHello = { if (selectHello()) navController.navigate(Routes.HELLO) },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
         }
