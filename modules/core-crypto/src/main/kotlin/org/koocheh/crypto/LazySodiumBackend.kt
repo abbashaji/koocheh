@@ -9,7 +9,9 @@ import com.goterl.lazysodium.SodiumAndroid
  * Output-length pointers are passed as null, which libsodium allows for these calls.
  * Never logs keys, ids, tags or plaintext.
  */
-class LazySodiumBackend(private val sodium: SodiumAndroid = SodiumAndroid()) : CryptoBackend {
+class LazySodiumBackend private constructor(private val sodium: SodiumAndroid) : CryptoBackend {
+
+    constructor() : this(SodiumAndroid())
 
     init {
         check(sodium.sodium_init() >= 0) { "libsodium init failed" }
