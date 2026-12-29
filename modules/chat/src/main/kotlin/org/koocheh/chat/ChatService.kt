@@ -3,11 +3,13 @@ package org.koocheh.chat
 import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.koocheh.crypto.SecureSession
 import org.koocheh.model.Clock
 import org.koocheh.storage.ContextStore
@@ -85,8 +87,11 @@ class ChatService internal constructor(
 
     private suspend fun rewritePairs(change: (List<ChatRecord>) -> List<ChatRecord>) = pairing.withLock {
         val next = change(livePairs())
-        repo.delete(PAIRS)
-        next.forEach { repo.append(PAIRS, it) }
+        // A lost link cancels the chat job; it must not do so between delete and re-append.
+        withContext(NonCancellable) {
+            repo.delete(PAIRS)
+            next.forEach { repo.append(PAIRS, it) }
+        }
     }
 
     private suspend fun forgetPair(c: String) = rewritePairs { old -> old.filter { it.text != c } }
