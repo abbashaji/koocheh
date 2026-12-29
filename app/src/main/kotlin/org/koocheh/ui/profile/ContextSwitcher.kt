@@ -19,13 +19,15 @@ data class ProfileDraft(
     val tags: List<String> = emptyList(),
     val line: String = "",
     val photoEnabled: Boolean = false, // off by default
-    val photoRef: String? = null,
+    val photo: ByteArray? = null,
 )
 
 /** Storage seam. load(contextId) must only ever return that context's data. */
 interface ProfileStore {
-    fun load(contextId: String): ProfileDraft
-    fun save(contextId: String, draft: ProfileDraft)
+    suspend fun load(contextId: String): ProfileDraft
+
+    /** False when the draft is incomplete or could not be written. */
+    suspend fun save(contextId: String, draft: ProfileDraft): Boolean
 }
 
 @Composable
