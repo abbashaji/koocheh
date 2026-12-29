@@ -1,0 +1,27 @@
+id: C-027
+title: Compile and test all modules and the app, produce a debug APK
+type: skeleton
+priority: 9
+lease_minutes: 15
+goal: |
+  Every module and :app compile, unit tests pass and a debug APK assembles. Fix the known errors and whatever the compiler and tests report; no redesign.
+inputs:
+  - from: C-026
+    kind: implementation
+    contract: "sh scripts/gradle.sh <args> runs Gradle; module dependency config is fixed."
+allowed_paths:
+  - modules/**
+  - app/**
+outputs:
+  - modules/storage/build.gradle.kts
+acceptance:
+  - cmd: "sh scripts/gradle.sh --continue :modules:core-model:test :modules:disclosure:test :modules:familiar:test"
+  - cmd: "sh scripts/gradle.sh --continue :modules:core-crypto:testDebugUnitTest :modules:core-psi:testDebugUnitTest :modules:storage:testDebugUnitTest :modules:transport-ble:testDebugUnitTest"
+  - cmd: "sh scripts/gradle.sh --continue :modules:security:testDebugUnitTest :modules:invites:testDebugUnitTest :modules:chat:testDebugUnitTest :modules:pilot:testDebugUnitTest"
+  - cmd: "sh scripts/gradle.sh :app:assembleDebug"
+  - cmd: "sh scripts/gradle.sh :app:testDebugUnitTest"
+  - cmd: "test ! -f modules/security/src/main/kotlin/org/koocheh/security/StorageContract.kt"
+notes: |
+  Known: invites QrCodec.decode uses return inside an expression body. Delete security StorageContract.kt (it redeclares storage KeyVault and UnlockResult); PanicWipe then takes a new security interface WipeVault { fun destroyAll() } (adapt the app and tests).
+  FamiliarTrackerTest builds ContextId as a class but it is an enum. One ScanSchedulerTest expectation looks wrong. App integration tests appear to wait incorrectly.
+  You may correct a test that is demonstrably wrong, stating why in the commit; never delete or loosen an assertion to hide a code fault. Use preflight early; commit per module.
