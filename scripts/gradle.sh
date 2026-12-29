@@ -1,5 +1,6 @@
 #!/bin/sh
 # Runs the pinned Gradle from the repo root. No wrapper jar is committed.
+# Usage: sh scripts/gradle.sh <args>
 set -eu
 
 VERSION=8.10.2
