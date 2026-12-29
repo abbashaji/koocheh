@@ -1,6 +1,13 @@
 package org.koocheh.ui.nav
 
 import android.app.Activity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import org.koocheh.ui.UiCopy
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.platform.LocalContext
@@ -30,6 +37,7 @@ object Routes {
     const val CHAT = "chat"
     const val CHAT_PATTERN = "chat/{peerKey}"
     const val SETTINGS = "settings"
+    const val SECURITY = "security"
 }
 
 /** Call from every screen: applies SecureWindowPolicy to the host window. */
@@ -44,6 +52,16 @@ private fun <T : ViewModel> factoryOf(create: () -> T) = object : ViewModelProvi
     override fun <V : ViewModel> create(modelClass: Class<V>): V = create() as V
 }
 
+/** Shows [content] only while the vault is open; otherwise returns to the lock screen. */
+@Composable
+private fun Guarded(nav: NavHostController, isUnlocked: () -> Boolean, content: @Composable () -> Unit) {
+    if (isUnlocked()) {
+        content()
+    } else {
+        LaunchedEffect(Unit) { nav.navigate(Routes.LOCK) { popUpTo(nav.graph.id) { inclusive = true } } }
+    }
+}
+
 /**
  * Screens built elsewhere (onboarding, lock, profile, settings) are supplied in
  * [externalScreens], keyed by the route constants above. This host only knows their route names.
@@ -54,31 +72,50 @@ fun AppNavHost(
     externalScreens: Map<String, @Composable (NavHostController) -> Unit>,
     signalsViewModel: () -> SignalsViewModel,
     disclosureViewModel: () -> DisclosureViewModel,
-    chatService: ChatService,
+    chatService: () -> ChatService,
     helloPeerKey: () -> String,
+    isUnlocked: () -> Boolean,
     navController: NavHostController = rememberNavController(),
 ) {
     NavHost(navController = navController, startDestination = startRoute) {
-        listOf(Routes.ONBOARDING, Routes.LOCK, Routes.PROFILE, Routes.SETTINGS).forEach { route ->
+        listOf(Routes.ONBOARDING, Routes.LOCK).forEach { route ->
             composable(route) { externalScreens[route]?.invoke(navController) }
         }
+        listOf(Routes.PROFILE, Routes.SETTINGS, Routes.SECURITY).forEach { route ->
+            composable(route) {
+                Guarded(navController, isUnlocked) { externalScreens[route]?.invoke(navController) }
+            }
+        }
         composable(Routes.SIGNALS) {
-            val vm: SignalsViewModel = viewModel(factory = factoryOf(signalsViewModel))
-            SignalsScreen(vm, onSayHello = { navController.navigate(Routes.HELLO) })
+            Guarded(navController, isUnlocked) {
+                val vm: SignalsViewModel = viewModel(factory = factoryOf(signalsViewModel))
+                Column {
+                    Row {
+                        TextButton(onClick = { navController.navigate(Routes.PROFILE) }) { Text(UiCopy.PROFILE_TITLE) }
+                        TextButton(onClick = { navController.navigate(Routes.SETTINGS) }) { Text(UiCopy.SETTINGS_TITLE) }
+                    }
+                    SignalsScreen(vm, onSayHello = { navController.navigate(Routes.HELLO) }, Modifier.weight(1f))
+                }
+            }
         }
         composable(Routes.HELLO) {
-            val vm: DisclosureViewModel = viewModel(factory = factoryOf(disclosureViewModel))
-            HelloFlowScreen(
-                vm,
-                onWithdrawn = { navController.popBackStack(Routes.SIGNALS, inclusive = false) },
-                onOpenChat = { navController.navigate("${Routes.CHAT}/${helloPeerKey()}") },
-            )
+            Guarded(navController, isUnlocked) {
+                val vm: DisclosureViewModel = viewModel(factory = factoryOf(disclosureViewModel))
+                HelloFlowScreen(
+                    vm,
+                    onWithdrawn = { navController.popBackStack(Routes.SIGNALS, inclusive = false) },
+                    onOpenChat = { navController.navigate("${Routes.CHAT}/${helloPeerKey()}") },
+                )
+            }
         }
         composable(
             Routes.CHAT_PATTERN,
             arguments = listOf(navArgument("peerKey") { type = NavType.StringType }),
         ) { entry ->
-            ChatScreen(chatService, entry.arguments?.getString("peerKey").orEmpty())
+            Guarded(navController, isUnlocked) {
+                val service = remember { chatService() }
+                ChatScreen(service, entry.arguments?.getString("peerKey").orEmpty())
+            }
         }
     }
 }
