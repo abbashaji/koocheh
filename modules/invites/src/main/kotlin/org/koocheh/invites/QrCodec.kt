@@ -47,7 +47,8 @@ object QrCodec {
     }
 
     /** Returns null for any malformed, truncated or oversized input. Never throws. */
-    fun decode(bytes: ByteArray): InviteToken? = try {
+    fun decode(bytes: ByteArray): InviteToken? {
+        return try {
         val r = Reader(bytes)
         val version = r.u8()
         if (version != INVITE_VERSION) return null
@@ -60,8 +61,9 @@ object QrCodec {
         repeat(8) { expires = (expires shl 8) or r.u8().toLong() }
         val sig = r.take(r.u8())
         if (!r.atEnd()) null else InviteToken(version, ctx, issuer, invitee, nonce, expires, sig)
-    } catch (e: IllegalArgumentException) {
-        null
+        } catch (e: IllegalArgumentException) {
+            null
+        }
     }
 
     /** Text form for QR payloads (base64url, no padding). */

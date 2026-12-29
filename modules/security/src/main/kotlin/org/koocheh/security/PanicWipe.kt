@@ -2,7 +2,9 @@ package org.koocheh.security
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import org.koocheh.storage.KeyVault
+
+/** The one vault operation a wipe needs. */
+fun interface WipeVault { fun destroyAll() }
 
 fun interface DiscoveryStopper { fun stopDiscovery() }
 fun interface NotificationClearer { fun clearAll() }
@@ -17,7 +19,7 @@ fun interface ActivityFinisher { fun finishAll() }
  * is itself a no-op when there is nothing left to do. Nothing is logged.
  */
 class PanicWipe(
-    private val vault: KeyVault,
+    private val vault: WipeVault,
     private val discovery: DiscoveryStopper,
     private val notifications: NotificationClearer,
     private val recents: RecentsClearer,

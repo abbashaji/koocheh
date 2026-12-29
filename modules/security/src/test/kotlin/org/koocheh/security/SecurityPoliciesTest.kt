@@ -5,16 +5,12 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.koocheh.storage.KeyVault
 import org.koocheh.storage.UnlockResult
 
 class SecurityPoliciesTest {
 
-    private class FakeVault : KeyVault {
+    private class FakeVault : WipeVault {
         var destroyed = 0
-        var locked = false
-        override fun unlock(pin: CharArray) = UnlockResult.WRONG
-        override fun lock() { locked = true }
         override fun destroyAll() { destroyed++ }
     }
 
