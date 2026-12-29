@@ -22,5 +22,15 @@ if [ ! -x "$DIST/bin/gradle" ]; then
     trap - EXIT
 fi
 
+# Gradle 8.10.2 cannot run on the newest JDKs: prefer an installed JDK 17, then 21.
+for JDK in "${JAVA_HOME_17_X64:-}" /usr/lib/jvm/*-17-* /usr/lib/jvm/*-17 \
+    "${JAVA_HOME_21_X64:-}" /usr/lib/jvm/*-21-* /usr/lib/jvm/*-21; do
+    if [ -n "$JDK" ] && [ -x "$JDK/bin/javac" ]; then
+        JAVA_HOME=$JDK
+        export JAVA_HOME
+        break
+    fi
+done
+
 cd "$ROOT"
 exec "$DIST/bin/gradle" "$@"
