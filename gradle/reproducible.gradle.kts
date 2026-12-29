@@ -1,7 +1,7 @@
 // gradle/reproducible.gradle.kts
 //
-// Apply to the app module (done later by the integration cell, not here):
-//     apply(from = rootProject.file("gradle/reproducible.gradle.kts"))
+// Applied by app/build.gradle.kts. A script applied this way cannot see Android
+// Gradle Plugin types, so the Android settings live in app/build.gradle.kts.
 //
 // STATUS: nothing in this file has been built or measured. Every setting is
 // marked [UNVERIFIED] until two independent builds on different machines have
@@ -16,27 +16,6 @@ tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
     // [UNVERIFIED] Sort archive entries in a stable order.
     isReproducibleFileOrder = true
-}
-
-// [UNVERIFIED] Android-specific settings. Run only when the Android
-// application plugin is present. The exact property names depend on the
-// Android Gradle Plugin version in use and must be checked against it.
-pluginManager.withPlugin("com.android.application") {
-    extensions.configure<com.android.build.api.dsl.ApplicationExtension>("android") {
-        // [UNVERIFIED] Remove the dependency metadata block that the Android
-        // Gradle Plugin adds to the APK; it is signed with a key only the
-        // Play Store holds and is not needed for outside distribution.
-        dependenciesInfo {
-            includeInApk = false
-            includeInBundle = false
-        }
-
-        buildTypes.configureEach {
-            // [UNVERIFIED] Do not embed version control (git) information
-            // in the build output; it can differ between checkouts.
-            vcsInfo.include = false
-        }
-    }
 }
 
 // [UNVERIFIED] Rules for the rest of the build, to be enforced by review and
