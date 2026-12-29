@@ -152,8 +152,8 @@ class KeyVault(
     }
 
     fun unlock(pin: CharArray): UnlockResult = synchronized(lock) {
-        val raw = storage.read() ?: return UnlockResult.WRONG
-        val opened = tryOpen(pin, parse(raw)) ?: return UnlockResult.WRONG
+        val raw = storage.read() ?: return@synchronized UnlockResult.WRONG
+        val opened = tryOpen(pin, parse(raw)) ?: return@synchronized UnlockResult.WRONG
         when (opened.tag) {
             REAL, DECOY -> try {
                 lockInternal()
