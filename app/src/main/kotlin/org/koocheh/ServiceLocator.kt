@@ -430,7 +430,7 @@ object ServiceLocator {
     val panicWipe: PanicWipe by lazy {
         val ctx = context()
         val real = RealPanicWipe(
-            keyVault,
+            { keyVault.destroyAll() },
             { discoveryService.stop() },
             { ctx.getSystemService(NotificationManager::class.java)?.cancelAll() },
             { finishTasks(ctx) },

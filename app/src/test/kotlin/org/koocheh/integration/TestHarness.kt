@@ -7,7 +7,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
 import org.koocheh.AppStack
 import org.koocheh.disclosure.DisclosureSession
 import org.koocheh.disclosure.LocalDisclosure
@@ -144,6 +143,13 @@ internal class Duo(
         const val START_MS = DAY * 86_400_000L + 3_600_000L
     }
 }
+
+/**
+ * The sessions live in backgroundScope, and the library's advanceUntilIdle stops when only background
+ * work is left, so it never ran them. This runs everything queued at the current virtual time.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal fun TestScope.advanceUntilIdle() = testScheduler.runCurrent()
 
 /** Both sides confirm each step from hello up to [upTo] (1 = T1 ... 4 = T4); assumes both are at T0. */
 @OptIn(ExperimentalCoroutinesApi::class)
