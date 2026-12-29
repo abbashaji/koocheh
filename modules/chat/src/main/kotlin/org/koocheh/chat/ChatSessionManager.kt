@@ -25,9 +25,14 @@ class ChatSessionManager internal constructor(private val sink: EnvelopeSink) {
     constructor(service: ChatService) : this(service as EnvelopeSink)
 
     /** Returns true if the exchange completed cleanly. */
-    suspend fun exchange(peerKey: String, channel: PeerChannel, handshake: HandshakeState): Boolean {
+    suspend fun exchange(
+        peerKey: String,
+        channel: PeerChannel,
+        handshake: HandshakeState,
+        initiator: Boolean,
+    ): Boolean {
         try {
-            val session = establish(channel, handshake) ?: return false
+            val session = establish(channel, handshake, initiator) ?: return false
             val sent = mutableListOf<MessageEnvelope>()
             coroutineScope {
                 val sender = launch {
@@ -55,8 +60,9 @@ class ChatSessionManager internal constructor(private val sink: EnvelopeSink) {
         }
     }
 
-    private suspend fun establish(channel: PeerChannel, hs: HandshakeState): SecureSession? {
-        var out = hs.next(null)
+    private suspend fun establish(channel: PeerChannel, hs: HandshakeState, initiator: Boolean): SecureSession? {
+        // The responder has nothing to say until it has read message 1.
+        var out = if (initiator) hs.next(null) else hs.next(channel.receive())
         for (i in 0 until MAX_ROUNDS) {
             val o = out
             if (o != null) channel.send(o)

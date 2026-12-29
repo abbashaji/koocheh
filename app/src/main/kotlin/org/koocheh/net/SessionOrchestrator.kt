@@ -22,6 +22,9 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import org.koocheh.ServiceLocator
+import org.koocheh.chat.ChatService
+import org.koocheh.chat.ExpiryWorker
 import org.koocheh.crypto.CryptoBackend
 import org.koocheh.disclosure.DisclosureSession
 import org.koocheh.model.ContextId
@@ -34,6 +37,8 @@ import org.koocheh.disclosure.PeerChannel as DisclosureChannel
 private const val DISCLOSURE: Byte = 0
 private const val APP: Byte = 1
 private const val INBOX = 64
+// A whole queue of chat messages arrives at once, faster than it is stored.
+private const val APP_INBOX = 256
 private const val MAX_PEERS = 4
 private const val HANDSHAKE_MS = 20_000L
 
@@ -54,6 +59,8 @@ class SessionOrchestrator(
     private val open: suspend (DisclosureChannel, ContextId) -> DisclosureSession,
     private val scope: CoroutineScope,
     private val retryMs: Long = 30_000L,
+    /** Null while chat cannot be opened (locked vault). */
+    private val chat: () -> ChatService? = { runCatching { ServiceLocator.chatService(context) }.getOrNull() },
 ) {
     private class Peer(val session: DisclosureSession, val mux: Mux)
 
@@ -95,6 +102,7 @@ class SessionOrchestrator(
         run = active
         stopListening = listen { raw -> accept(active, raw) }
         active.launch { sightings.collect { consider(active, it) } }
+        chat()?.let { ExpiryWorker(it).start(active) }
     }
 
     @Synchronized
@@ -121,7 +129,7 @@ class SessionOrchestrator(
                     closingOnFailure(secure) {
                         secure.send(hello(mine))
                         if (parseHello(secure.receive()) == null) throw IOException("context differs")
-                        attach(active, key, secure)
+                        attach(active, key, secure, initiator = true)
                     }
                 }
             } catch (e: Exception) {
@@ -141,7 +149,7 @@ class SessionOrchestrator(
                     if (peers.value.size >= MAX_PEERS || !busy.add(key)) throw IOException("peer refused")
                     claimed = key
                     secure.send(hello(ownId()))
-                    attach(active, key, secure)
+                    attach(active, key, secure, initiator = false)
                 }
             }
         } catch (e: Exception) {
@@ -151,16 +159,36 @@ class SessionOrchestrator(
         }
     }
 
-    private suspend fun attach(active: CoroutineScope, key: String, secure: PeerChannel) {
+    private suspend fun attach(active: CoroutineScope, key: String, secure: PeerChannel, initiator: Boolean) {
+        val chatting = SupervisorJob(active.coroutineContext[Job])
         val mux = Mux(secure) { lost ->
+            chatting.cancel()
             peers.update { it - key }
             // A lost link may be dialled again; a withdrawal may not.
             if (lost) release(active, key)
         }
         active.launch { mux.pump() }
-        val session = open(mux.disclosure, context)
+        val session = Withdrawable(key, open(mux.disclosure, context))
         peers.update { it + (key to Peer(session, mux)) }
         if (mux.isClosed) peers.update { it - key }
+        val service = chat() ?: return
+        CoroutineScope(active.coroutineContext + chatting).launch {
+            ChatExchange(service, backend()).run(key, mux.app, initiator, session.state)
+        }
+    }
+
+    /** Withdrawing also deletes the conversation; the peer is told at the next chance. */
+    private inner class Withdrawable(
+        private val key: String,
+        private val inner: DisclosureSession,
+    ) : DisclosureSession by inner {
+        override suspend fun withdraw() {
+            try {
+                chat()?.withdraw(key)
+            } finally {
+                inner.withdraw()
+            }
+        }
     }
 
     private fun release(active: CoroutineScope, key: String) {
@@ -208,7 +236,7 @@ class SessionOrchestrator(
     private class Mux(private val secure: PeerChannel, private val onClose: (lost: Boolean) -> Unit) {
         private val closed = AtomicBoolean()
         private val toDisclosure = Channel<ByteArray>(INBOX)
-        private val toApp = Channel<ByteArray>(INBOX)
+        private val toApp = Channel<ByteArray>(APP_INBOX)
 
         @Volatile
         private var lost = false
