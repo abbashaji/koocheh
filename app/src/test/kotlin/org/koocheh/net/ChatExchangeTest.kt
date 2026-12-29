@@ -52,7 +52,7 @@ private class ChatToyDh(private val base: CryptoBackend = JdkCryptoBackend()) : 
     }
 }
 
-private class Pipe(private val out: Channel<ByteArray>, private val inbox: Channel<ByteArray>) : PeerChannel {
+private class ChatEnd(private val out: Channel<ByteArray>, private val inbox: Channel<ByteArray>) : PeerChannel {
     override suspend fun send(bytes: ByteArray) {
         if (!out.trySend(bytes.copyOf()).isSuccess) throw IOException("closed")
     }
@@ -92,8 +92,8 @@ class ChatExchangeTest {
         val down = Channel<ByteArray>(Channel.UNLIMITED)
         val state = MutableStateFlow(TierState(tier))
         return scope.launch {
-            launch { a.exchange.run(peerAtA, Pipe(up, down), true, state) }
-            launch { b.exchange.run(peerAtB, Pipe(down, up), false, state) }
+            launch { a.exchange.run(peerAtA, ChatEnd(up, down), true, state) }
+            launch { b.exchange.run(peerAtB, ChatEnd(down, up), false, state) }
         }
     }
 
