@@ -1,5 +1,6 @@
 package org.koocheh.ui.settings
 
+import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.koocheh.ui.UiCopy
@@ -31,23 +38,40 @@ data class ScanSettings(
     val mode: ScanMode = ScanMode.PASSIVE,
     val commuteWindows: List<TimeWindow> = emptyList(),
     val tier0Threshold: Int = 3,
-    val familiarStrangerThreshold: Int = 5,
+    val familiarStrangerThreshold: Int = 3,
 )
 
 interface SettingsStore {
-    fun load(): ScanSettings
-    fun save(settings: ScanSettings)
+    suspend fun load(): ScanSettings
+    suspend fun save(settings: ScanSettings)
 }
 
 @Composable
 fun SettingsScreen(
     store: SettingsStore,
     secureWindow: SecureWindowApplier,
-    onAddWindow: () -> Unit,
     onOpenSecurity: () -> Unit,
 ) = SecureScreen(secureWindow) {
-    var settings by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(store.load()) }
-    fun update(next: ScanSettings) { settings = next; store.save(next) }
+    var loaded by remember { mutableStateOf<ScanSettings?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { loaded = store.load() }
+    val settings = loaded ?: return@SecureScreen
+    fun persist(next: ScanSettings) { scope.launch { store.save(next) } }
+    fun update(next: ScanSettings) { loaded = next; persist(next) }
+    fun addWindow(window: TimeWindow) {
+        val current = loaded ?: return
+        if (window.endMinute > window.startMinute) {
+            update(current.copy(commuteWindows = current.commuteWindows + window))
+        }
+    }
+    fun pickWindow() {
+        TimePickerDialog(context, { _, startHour, startMinute ->
+            TimePickerDialog(context, { _, endHour, endMinute ->
+                addWindow(TimeWindow(startHour * 60 + startMinute, endHour * 60 + endMinute))
+            }, startHour, startMinute, true).show()
+        }, 8, 0, true).show()
+    }
 
     Column(
         Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
@@ -71,18 +95,20 @@ fun SettingsScreen(
         if (settings.mode == ScanMode.COMMUTE) {
             Text(UiCopy.SCAN_COMMUTE_NOTE)
             settings.commuteWindows.forEach { Text(formatWindow(it)) }
-            OutlinedButton(onClick = onAddWindow) { Text(UiCopy.WINDOW_ADD) }
+            OutlinedButton(onClick = { pickWindow() }) { Text(UiCopy.WINDOW_ADD) }
         }
         Text("${UiCopy.TIER0_LABEL}: ${settings.tier0Threshold}")
         Slider(
             value = settings.tier0Threshold.toFloat(),
-            onValueChange = { update(settings.copy(tier0Threshold = it.toInt())) },
+            onValueChange = { loaded = settings.copy(tier0Threshold = it.toInt()) },
+            onValueChangeFinished = { loaded?.let { persist(it) } },
             valueRange = 1f..10f, steps = 8,
         )
         Text("${UiCopy.FAMILIAR_LABEL}: ${settings.familiarStrangerThreshold}")
         Slider(
             value = settings.familiarStrangerThreshold.toFloat(),
-            onValueChange = { update(settings.copy(familiarStrangerThreshold = it.toInt())) },
+            onValueChange = { loaded = settings.copy(familiarStrangerThreshold = it.toInt()) },
+            onValueChangeFinished = { loaded?.let { persist(it) } },
             valueRange = 2f..20f, steps = 17,
         )
         OutlinedButton(onClick = onOpenSecurity) { Text(UiCopy.SECURITY_TITLE) }

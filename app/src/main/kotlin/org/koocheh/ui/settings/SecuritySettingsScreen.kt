@@ -19,6 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
@@ -32,8 +34,9 @@ data class LauncherAliasOption(val id: String, val label: String)
 
 /** Seam over KeyVault.enrollDecoyPin/enrollWipePin, the panic setting and LauncherAliasManager.select. */
 interface SecurityActions {
-    fun enrollDecoyPin(pin: CharArray)
-    fun enrollWipePin(pin: CharArray)
+    /** False when the PIN was refused (already in use). */
+    suspend fun enrollDecoyPin(pin: CharArray): Boolean
+    suspend fun enrollWipePin(pin: CharArray): Boolean
     fun setPanicGestureEnabled(enabled: Boolean)
     fun selectLauncherAlias(aliasId: String)
 }
@@ -75,8 +78,10 @@ fun SecuritySettingsScreen(
 }
 
 @Composable
-private fun PinEnrollRow(label: String, note: String?, onEnroll: (CharArray) -> Unit) {
+private fun PinEnrollRow(label: String, note: String?, onEnroll: suspend (CharArray) -> Boolean) {
     var pin by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     Text(label)
     if (note != null) Text(note, style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -86,8 +91,14 @@ private fun PinEnrollRow(label: String, note: String?, onEnroll: (CharArray) -> 
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
         )
         OutlinedButton(
-            onClick = { val c = pin.toCharArray(); pin = ""; onEnroll(c) },
+            onClick = {
+                val c = pin.toCharArray()
+                pin = ""
+                status = null
+                scope.launch { status = if (onEnroll(c)) UiCopy.PIN_SET_DONE else UiCopy.PIN_SET_FAILED }
+            },
             enabled = pin.length >= 6,
         ) { Text(UiCopy.PIN_SET) }
     }
+    status?.let { Text(it) }
 }
