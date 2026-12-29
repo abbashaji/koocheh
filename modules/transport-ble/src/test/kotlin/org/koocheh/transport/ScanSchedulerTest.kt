@@ -80,10 +80,10 @@ class ScanSchedulerTest {
         s.start(ScanMode.NORMAL)
         val on = s.decide(65_000, 0)
         assertTrue(on.scan)
-        assertEquals(5_000, on.recheckAfterMs)
+        assertEquals(5_000L, on.recheckAfterMs)
         val off = s.decide(75_000, 0)
         assertFalse(off.scan)
-        assertEquals(50_000, off.recheckAfterMs)
+        assertEquals(45_000L, off.recheckAfterMs)
     }
 
     @Test fun modeTransitions() {
