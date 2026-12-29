@@ -13,6 +13,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import org.koocheh.model.DisclosureTier
 import org.koocheh.ui.nav.ApplySecureWindow
 
 @Composable
@@ -33,7 +34,7 @@ fun HelloFlowScreen(
         }
 
         when (s.tier) {
-            0 -> {
+            DisclosureTier.T0_SIGNAL -> {
                 Text("Say hello?")
                 Text(
                     "They will only see that someone nearby shares some interests with them. " +
@@ -44,7 +45,7 @@ fun HelloFlowScreen(
                     Text("Say hello")
                 }
             }
-            1 -> {
+            DisclosureTier.T1_HELLO -> {
                 Text("You share ${s.sharedCount ?: 0} interests.")
                 Text(
                     "Next step: you would both see a nickname, a short line and an age range. " +
@@ -55,7 +56,7 @@ fun HelloFlowScreen(
                     Text("Confirm")
                 }
             }
-            2 -> {
+            DisclosureTier.T2_BIO -> {
                 Text(s.peerNickname ?: "")
                 s.peerLine?.let { Text(it, modifier = Modifier.padding(top = 4.dp)) }
                 s.peerAgeRange?.let { Text(it.toString(), modifier = Modifier.padding(top = 4.dp)) }
@@ -64,7 +65,7 @@ fun HelloFlowScreen(
                         "It stays blurred, and nothing is revealed until they confirm too.",
                     modifier = Modifier.padding(top = 8.dp),
                 )
-                PhotoRevealView(s.peerPhoto?.let(viewModel.photoBytes), s.tier)
+                PhotoRevealView(s.peerPhoto?.let(viewModel.photoBytes), s.tier.ordinal)
                 Button(onClick = viewModel::confirmNext, modifier = Modifier.padding(top = 12.dp)) {
                     Text("Confirm")
                 }
@@ -72,7 +73,7 @@ fun HelloFlowScreen(
             else -> {
                 Text(s.peerNickname ?: "")
                 s.peerLine?.let { Text(it, modifier = Modifier.padding(top = 4.dp)) }
-                PhotoRevealView(s.peerPhoto?.let(viewModel.photoBytes), s.tier)
+                PhotoRevealView(s.peerPhoto?.let(viewModel.photoBytes), s.tier.ordinal)
                 Button(onClick = onOpenChat, modifier = Modifier.padding(top = 12.dp)) {
                     Text("Open chat")
                 }

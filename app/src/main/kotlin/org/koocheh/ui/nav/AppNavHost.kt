@@ -36,7 +36,7 @@ object Routes {
 @Composable
 fun ApplySecureWindow() {
     val activity = LocalContext.current as? Activity
-    LaunchedEffect(activity) { activity?.window?.let { SecureWindowPolicy.apply(it) } }
+    LaunchedEffect(activity) { activity?.window?.let { SecureWindowPolicy().apply(it) } }
 }
 
 private fun <T : ViewModel> factoryOf(create: () -> T) = object : ViewModelProvider.Factory {
