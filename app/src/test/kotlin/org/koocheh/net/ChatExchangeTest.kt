@@ -27,7 +27,7 @@ import org.koocheh.crypto.KeyPair
 import org.koocheh.disclosure.TierState
 import org.koocheh.integration.InMemoryContextStore
 import org.koocheh.integration.JdkCryptoBackend
-import org.koocheh.model.Clock
+import org.koocheh.model.FakeClock
 import org.koocheh.model.DisclosureTier
 import org.koocheh.transport.PeerChannel
 
@@ -68,13 +68,7 @@ private class Pipe(private val out: Channel<ByteArray>, private val inbox: Chann
 class ChatExchangeTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    @Volatile
-    private var now = 1_000L
-
-    private val clock = object : Clock {
-        override fun nowMs(): Long = now
-        override fun elapsedRealtimeMs(): Long = now
-    }
+    private val clock = FakeClock(now = 1_000L)
 
     private inner class Phone {
         val store = InMemoryContextStore()
@@ -147,7 +141,7 @@ class ChatExchangeTest {
         runBlocking {
             val a = Phone()
             a.chat.send("b1", "hi")
-            now += 2 * DEFAULT_EXPIRY_MS
+            clock.advance(2 * DEFAULT_EXPIRY_MS)
             ExpiryWorker(a.chat, intervalMs = 10).start(scope)
             withTimeout(5_000) {
                 while (a.store.messages("b1").isNotEmpty()) delay(10)
