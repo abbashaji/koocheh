@@ -1,6 +1,5 @@
 package org.koocheh.storage
 
-import com.goterl.lazysodium.LazySodiumAndroid
 import com.goterl.lazysodium.SodiumAndroid
 import com.goterl.lazysodium.interfaces.PwHash
 import com.sun.jna.NativeLong
@@ -28,14 +27,14 @@ class SodiumPinKdf(
 ) : PinKdf {
     override val saltBytes: Int = 16
 
-    private val sodium by lazy { LazySodiumAndroid(SodiumAndroid()) }
+    private val sodium by lazy { SodiumAndroid() }
 
     override fun derive(pin: CharArray, salt: ByteArray): ByteArray {
         require(salt.size == saltBytes) { "bad salt size" }
         val pw = VaultCrypto.utf8(pin)
         val out = ByteArray(32)
         try {
-            val rc = sodium.cryptoPwHash(
+            val rc = sodium.crypto_pwhash(
                 out, out.size.toLong(), pw, pw.size.toLong(), salt,
                 opsLimit, NativeLong(memLimitBytes), PwHash.Alg.PWHASH_ALG_ARGON2ID13.value,
             )

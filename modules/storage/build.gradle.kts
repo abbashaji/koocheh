@@ -1,5 +1,5 @@
 // Storage module: encrypted local store and key vault. No network code.
-// [UNVERIFIED] Module paths :modules:core-model and :modules:core-crypto and the kapt setup were not built here.
+// The unit tests run on the JVM and never load the SQLCipher or libsodium native libraries.
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)

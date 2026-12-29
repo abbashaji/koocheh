@@ -32,7 +32,7 @@ fun PhotoRevealView(
     if (sanitizedPhoto == null) return
     var showClear by remember(sanitizedPhoto) { mutableStateOf(false) }
     val bothConfirmed = tier >= 3
-    val shown = if (bothConfirmed && showClear) sanitizedPhoto else PhotoSanitizer.blurred(sanitizedPhoto)
+    val shown = if (bothConfirmed && showClear) sanitizedPhoto else PhotoSanitizer().blurred(sanitizedPhoto)
     val bitmap = remember(shown) { BitmapFactory.decodeByteArray(shown, 0, shown.size)?.asImageBitmap() }
 
     Column(modifier) {

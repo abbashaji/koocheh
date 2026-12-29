@@ -16,6 +16,7 @@ import org.koocheh.security.DiscoveryStopper
 import org.koocheh.security.NotificationClearer
 import org.koocheh.security.PanicWipe
 import org.koocheh.security.RecentsClearer
+import org.koocheh.security.WipeVault
 import org.koocheh.storage.UnlockResult
 
 /** Real PIN, decoy PIN and wipe PIN outcomes, and what is left after a wipe. */
@@ -95,7 +96,7 @@ class WipeAndDecoyTest {
         val h = harnessWithAllPins()
         val steps = mutableListOf<String>()
         val panic = PanicWipe(
-            h.vault,
+            WipeVault { h.vault.destroyAll() },
             DiscoveryStopper {
                 steps += "discovery"
                 error("radio failure")

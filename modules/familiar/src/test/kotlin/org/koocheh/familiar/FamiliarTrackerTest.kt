@@ -12,8 +12,8 @@ import org.koocheh.model.InterestTag
 
 // [UNVERIFIED] Assumes ContextId(String) and InterestTag(String) constructors; the model module
 // was not present on this branch. If they differ, fix ctxA/ctxB/tag() below only.
-private val ctxA = ContextId("ctx-a")
-private val ctxB = ContextId("ctx-b")
+private val ctxA = ContextId.WORK
+private val ctxB = ContextId.SOCIAL
 private fun tag(name: String) = InterestTag(name)
 private val key = byteArrayOf(1, 2, 3, 4)
 
