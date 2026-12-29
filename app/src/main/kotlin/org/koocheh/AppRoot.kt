@@ -63,6 +63,7 @@ import org.koocheh.ui.nav.AppNavHost
 import org.koocheh.ui.nav.Routes
 import org.koocheh.ui.onboarding.InviteActivationCallback
 import org.koocheh.ui.onboarding.OnboardingScreen
+import org.koocheh.ui.disclosure.DisclosureViewModel
 import org.koocheh.ui.signals.SignalsViewModel
 
 internal val secureWindow = SecureWindowApplier { SecureWindowPolicy().apply(it) }
@@ -97,6 +98,8 @@ fun AppRoot() {
     var unlocks by rememberSaveable { mutableIntStateOf(0) }
     val onUnlocked: () -> Unit = { unlocks++ }
     DiscoveryStarter(unlocks)
+    // The peer whose hello flow is open.
+    val hello = remember { arrayOf("") }
     AppNavHost(
         startRoute = startRoute,
         externalScreens = mapOf<String, @Composable (NavHostController) -> Unit>(
@@ -107,10 +110,17 @@ fun AppRoot() {
             Routes.SECURITY to { _ -> SecurityRoute() },
         ),
         signalsViewModel = ::signalsViewModel,
-        // Nothing is sighted until scanning is wired, so no hello can be started yet.
-        disclosureViewModel = { error("no disclosure session") },
+        selectHello = {
+            val key = runCatching { ServiceLocator.orchestrator.bestPeerKey() }.getOrNull()
+            if (key != null) hello[0] = key
+            key != null
+        },
+        disclosureViewModel = {
+            val session = checkNotNull(ServiceLocator.orchestrator.session(hello[0])) { "no disclosure session" }
+            DisclosureViewModel(session) { it.bytes }
+        },
         chatService = { ServiceLocator.chatService(ContextId.SOCIAL) },
-        helloPeerKey = { "" },
+        helloPeerKey = { hello[0] },
         isUnlocked = ::isUnlocked,
     )
 }
@@ -195,7 +205,7 @@ private fun LockRoute(nav: NavHostController, onUnlocked: () -> Unit) {
 }
 
 private fun signalsViewModel() = SignalsViewModel(
-    sharedCounts = flowOf(emptyList()),
+    sharedCounts = runCatching { ServiceLocator.orchestrator.sharedCounts }.getOrDefault(flowOf(emptyList())),
     threshold = flow { emit(settingsRepository.load().scan.tier0Threshold) },
     loadPrompts = ::familiarPrompts,
     today = { epochDay(System.currentTimeMillis()) },
