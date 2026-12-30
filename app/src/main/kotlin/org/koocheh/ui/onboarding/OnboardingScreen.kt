@@ -24,6 +24,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import org.koocheh.ui.UiCopy
+import org.koocheh.ui.invite.InviteController
+import org.koocheh.ui.invite.JoinStep
 import org.koocheh.ui.lock.SecureScreen
 import org.koocheh.ui.lock.SecureWindowApplier
 
@@ -38,7 +40,7 @@ private const val MIN_PIN = 6
 
 @Composable
 fun OnboardingScreen(
-    invites: InviteActivationCallback,
+    invites: InviteController,
     secureWindow: SecureWindowApplier,
     onPinCreated: (CharArray) -> Unit,
 ) = SecureScreen(secureWindow) {
@@ -49,7 +51,7 @@ fun OnboardingScreen(
     ) {
         when (step) {
             Step.BRIEFING -> BriefingStep { step = Step.INVITE }
-            Step.INVITE -> InviteStep(invites) { step = Step.PIN }
+            Step.INVITE -> JoinStep(invites) { step = Step.PIN }
             Step.PIN -> PinStep(onPinCreated)
         }
     }
@@ -67,28 +69,6 @@ private fun BriefingStep(onContinue: () -> Unit) {
     Button(onClick = onContinue, enabled = acknowledged, modifier = Modifier.fillMaxWidth()) {
         Text(UiCopy.BRIEFING_CONTINUE)
     }
-}
-
-@Composable
-private fun InviteStep(invites: InviteActivationCallback, onActivated: () -> Unit) {
-    var code by remember { mutableStateOf("") }
-    var failed by remember { mutableStateOf(false) }
-    Text(UiCopy.INVITE_TITLE, style = MaterialTheme.typography.headlineSmall)
-    OutlinedTextField(
-        value = code,
-        onValueChange = { code = it; failed = false },
-        label = { Text(UiCopy.INVITE_HINT) },
-        modifier = Modifier.fillMaxWidth(),
-        singleLine = true,
-    )
-    if (failed) Text(UiCopy.INVITE_FAILED, color = MaterialTheme.colorScheme.error)
-    Button(
-        onClick = {
-            invites.activate(code.trim()) { ok -> if (ok) onActivated() else failed = true }
-        },
-        enabled = code.isNotBlank(),
-        modifier = Modifier.fillMaxWidth(),
-    ) { Text(UiCopy.INVITE_ACTIVATE) }
 }
 
 @Composable
