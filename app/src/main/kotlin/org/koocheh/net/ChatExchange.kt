@@ -30,14 +30,28 @@ class ChatExchange(
     private val chat: ChatService,
     private val backend: CryptoBackend,
     private val roundMs: Long = 5_000L,
+    /** Pair secrets of blocked peers. */
+    private val blocked: suspend () -> List<ByteArray> = { emptyList() },
 ) {
     private val manager = ChatSessionManager(chat)
 
-    /** The two phones must pass opposite [initiator] values. Never closes [channel]. */
-    suspend fun run(peerKey: String, channel: PeerChannel, initiator: Boolean, state: StateFlow<TierState>) {
-        if (!recognise(peerKey, channel, initiator)) {
+    private enum class Match { KNOWN, NEW, BLOCKED }
+
+    /**
+     * The two phones must pass opposite [initiator] values. Never closes [channel]. Returns false
+     * when the peer is blocked, so that the caller can drop the link.
+     */
+    suspend fun run(
+        peerKey: String,
+        channel: PeerChannel,
+        initiator: Boolean,
+        state: StateFlow<TierState>,
+    ): Boolean {
+        val match = recognise(peerKey, channel, initiator)
+        if (match == Match.BLOCKED) return false
+        if (match == Match.NEW) {
             val reached = state.first { it.withdrawn || it.tier == DisclosureTier.T4_CHAT }
-            if (reached.tier != DisclosureTier.T4_CHAT) return
+            if (reached.tier != DisclosureTier.T4_CHAT) return true
             pair(peerKey, channel, initiator)
         }
         // The manager closes its channel after each round, but the link also carries disclosure.
@@ -45,6 +59,7 @@ class ChatExchange(
             override fun close() = Unit
         }
         while (round(peerKey, open, initiator)) delay(roundMs)
+        return true
     }
 
     private suspend fun round(peerKey: String, channel: PeerChannel, initiator: Boolean): Boolean {
@@ -62,14 +77,16 @@ class ChatExchange(
      * Both sides always send the same number of tags, random ones filling the unused places, so a
      * stranger learns neither a stable value nor how many matches are remembered.
      */
-    private suspend fun recognise(peerKey: String, channel: PeerChannel, initiator: Boolean): Boolean {
+    private suspend fun recognise(peerKey: String, channel: PeerChannel, initiator: Boolean): Match {
         val mine = backend.randomBytes(NONCE_BYTES)
         channel.send(mine)
         val theirs = channel.receive()
         if (theirs.size != NONCE_BYTES) throw IOException("malformed nonce")
         val nonces = if (initiator) mine + theirs else theirs + mine
 
-        val secrets = chat.pairSecrets().take(SLOTS)
+        val refused = blocked()
+        // No tag for a blocked secret: offering one would keep the peer's copy alive.
+        val secrets = chat.pairSecrets().filterNot { s -> refused.any { it.contentEquals(s) } }.take(SLOTS)
         val tags = secrets.map { tag(it, initiator, nonces) } +
             List(SLOTS - secrets.size) { backend.randomBytes(TAG_BYTES) }
         // Sorted so that a position does not show which tags are real.
@@ -78,14 +95,14 @@ class ChatExchange(
         val received = channel.receive()
         if (received.size != SLOTS * TAG_BYTES) throw IOException("malformed tags")
         val peerTags = List(SLOTS) { received.copyOfRange(it * TAG_BYTES, (it + 1) * TAG_BYTES) }
+        fun offered(secret: ByteArray): Boolean {
+            val expected = tag(secret, !initiator, nonces)
+            return peerTags.any { MessageDigest.isEqual(it, expected) }
+        }
+        if (refused.any(::offered)) return Match.BLOCKED
         // Both sides hold the same common secrets, so both pick the same one.
-        val common = secrets
-            .filter { secret ->
-                val expected = tag(secret, !initiator, nonces)
-                peerTags.any { MessageDigest.isEqual(it, expected) }
-            }
-            .minByOrNull(::hexOf)
-        return common != null && chat.resume(peerKey, common)
+        val common = secrets.filter(::offered).minByOrNull(::hexOf)
+        return if (common != null && chat.resume(peerKey, common)) Match.KNOWN else Match.NEW
     }
 
     private suspend fun pair(peerKey: String, channel: PeerChannel, initiator: Boolean) {

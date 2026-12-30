@@ -52,6 +52,7 @@ import org.koocheh.model.Profile
 import org.koocheh.model.Sighting
 import org.koocheh.model.SystemClock
 import org.koocheh.net.SessionOrchestrator
+import org.koocheh.data.BlockList
 import org.koocheh.psi.PsiEngine
 import org.koocheh.psi.PsiSession
 import org.koocheh.psi.RevealLevel
@@ -400,6 +401,7 @@ object ServiceLocator {
             SodiumPinKdf(),
             KeystoreMasterKeyWrapper(),
             FileVaultStorage(File(ctx.noBackupFilesDir, "vault.bin")),
+            FileVaultStorage(File(ctx.noBackupFilesDir, "attempts.bin")),
         ) {
             SecureStore.deleteAllFiles(ctx)
             stopRadio()
@@ -445,6 +447,7 @@ object ServiceLocator {
                 stack.openOn(channel, context, localDisclosure(profile, threshold))
             },
             scope = appScope,
+            blockList = BlockList { secureStore.forContext(ACTIVE_CONTEXT) },
         )
     }
 

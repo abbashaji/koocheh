@@ -79,6 +79,11 @@ import org.koocheh.invites.InviteIdentityStore
 import org.koocheh.invites.InviteMember
 import org.koocheh.invites.InviteSigner
 import org.koocheh.storage.KeystoreMasterKeyWrapper
+import org.koocheh.storage.SecureStore
+import org.koocheh.ui.decoy.DecoyNotes
+import org.koocheh.ui.decoy.DecoyScreen
+import org.koocheh.ui.decoy.routeAfterUnlock
+import org.koocheh.ui.nav.panicIfEnabled
 import org.koocheh.ui.invite.InviteController
 import org.koocheh.ui.invite.InviteMemberScreen
 import org.koocheh.ui.onboarding.OnboardingScreen
@@ -115,6 +120,10 @@ private val unlockVault = object : UnlockVault {
     override suspend fun unlock(pin: CharArray): UnlockOutcome = withContext(Dispatchers.Default) {
         UnlockOutcome.valueOf(ServiceLocator.keyVault.unlock(pin).name)
     }
+
+    override suspend fun retryAfterMs(): Long = withContext(Dispatchers.Default) {
+        ServiceLocator.keyVault.retryAfterMs()
+    }
 }
 
 private val decoyGate = object : DecoyGateRouter {
@@ -122,7 +131,13 @@ private val decoyGate = object : DecoyGateRouter {
         GateMode.valueOf(DecoyGate().route(UnlockResult.valueOf(result.name)).name)
 }
 
-private fun isUnlocked(): Boolean = runCatching { ServiceLocator.keyVault.namespace }.isSuccess
+private fun namespaceIs(name: String): Boolean =
+    runCatching { ServiceLocator.keyVault.namespace }.getOrNull() == name
+
+/** Open with the real PIN. A decoy unlock does not count. */
+private fun isUnlocked(): Boolean = namespaceIs("real")
+
+private val decoyNotes = DecoyNotes { ServiceLocator.secureStore.forContext(ContextId.WORK) }
 
 /** The only place screens are wired together. */
 @Composable
@@ -136,6 +151,14 @@ fun AppRoot() {
     DiscoveryStarter(unlocks)
     // The peer whose hello flow is open.
     val hello = remember { arrayOf("") }
+    val panicScope = rememberCoroutineScope()
+    val onPanic: () -> Unit = remember {
+        {
+            panicScope.launch {
+                panicIfEnabled({ settingsRepository.load().panicGestureEnabled }) { ServiceLocator.panicWipe.wipe() }
+            }
+        }
+    }
     AppNavHost(
         startRoute = startRoute,
         externalScreens = mapOf<String, @Composable (NavHostController) -> Unit>(
@@ -143,7 +166,8 @@ fun AppRoot() {
             Routes.LOCK to { nav -> LockRoute(nav, onUnlocked) },
             Routes.PROFILE to { _ -> ProfileRoute() },
             Routes.SETTINGS to { nav -> SettingsRoute(nav) },
-            Routes.SECURITY to { _ -> SecurityRoute() },
+            Routes.SECURITY to { _ -> SecurityRoute(onPanic) },
+            Routes.DECOY to { _ -> DecoyScreen(decoyNotes) },
         ),
         signalsViewModel = ::signalsViewModel,
         selectHello = {
@@ -158,6 +182,10 @@ fun AppRoot() {
         chatService = { ServiceLocator.chatService(ContextId.SOCIAL) },
         helloPeerKey = { hello[0] },
         isUnlocked = ::isUnlocked,
+        isDecoy = { namespaceIs("decoy") },
+        onPanic = onPanic,
+        canBlock = { key -> runCatching { ServiceLocator.orchestrator.canBlock(key) }.getOrDefault(false) },
+        block = { key -> runCatching { ServiceLocator.orchestrator.block(key) }.getOrDefault(false) },
     )
 }
 
@@ -232,9 +260,10 @@ private fun LockRoute(nav: NavHostController, onUnlocked: () -> Unit) {
         vault = unlockVault,
         decoyGate = decoyGate,
         secureWindow = secureWindow,
-        onRouted = {
-            onUnlocked()
-            nav.navigate(Routes.SIGNALS) { popUpTo(Routes.LOCK) { inclusive = true } }
+        onRouted = { mode ->
+            // The decoy view must not start discovery.
+            if (mode != GateMode.DECOY) onUnlocked()
+            nav.navigate(routeAfterUnlock(mode)) { popUpTo(Routes.LOCK) { inclusive = true } }
         },
         onStartSetup = { nav.navigate(Routes.ONBOARDING) { popUpTo(Routes.LOCK) { inclusive = true } } },
     )
@@ -361,14 +390,17 @@ private fun SettingsRoute(nav: NavHostController) {
 }
 
 @Composable
-private fun SecurityRoute() {
+private fun SecurityRoute(onPanic: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val panic by produceState<Boolean?>(null) { value = settingsRepository.load().panicGestureEnabled }
     val panicEnabled = panic ?: return
     val actions = remember {
         object : SecurityActions {
-            override suspend fun enrollDecoyPin(pin: CharArray) = enroll(pin) { ServiceLocator.keyVault.enrollDecoyPin(it) }
+            override suspend fun enrollDecoyPin(pin: CharArray) = enroll(pin) {
+                ServiceLocator.keyVault.enrollDecoyPin(it)
+                SecureStore.deleteDecoyFiles(context.applicationContext)
+            }
 
             override suspend fun enrollWipePin(pin: CharArray) = enroll(pin) { ServiceLocator.keyVault.enrollWipePin(it) }
 
@@ -391,6 +423,7 @@ private fun SecurityRoute() {
         initialAliasId = remember { currentAlias(context).name },
         secureWindow = secureWindow,
         panicInitiallyEnabled = panicEnabled,
+        onPanic = onPanic,
     )
 }
 

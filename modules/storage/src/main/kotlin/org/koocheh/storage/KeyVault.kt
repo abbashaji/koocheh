@@ -111,6 +111,19 @@ class FileVaultStorage(private val file: File) : VaultStorage {
     }
 }
 
+/** Attempt counter storage for callers that do not need it to survive a restart. */
+private class VolatileStorage : VaultStorage {
+    private var bytes: ByteArray? = null
+    override fun read(): ByteArray? = bytes
+    override fun write(bytes: ByteArray) {
+        this.bytes = bytes
+    }
+
+    override fun destroy() {
+        bytes = null
+    }
+}
+
 /**
  * Vault layout: three fixed slots (real, decoy, wipe); unused slots are random bytes, and all used
  * slots have the same length, so the blob does not reveal which PINs are enrolled. Each slot is
@@ -123,6 +136,10 @@ class KeyVault(
     private val kdf: PinKdf,
     private val wrapper: MasterKeyWrapper,
     private val storage: VaultStorage,
+    /** Wrong-PIN counter. The app passes a file, so that the limit survives restarts. */
+    private val attempts: VaultStorage = VolatileStorage(),
+    /** Wall clock. Setting the system clock forward shortens a wait. */
+    private val now: () -> Long = System::currentTimeMillis,
     private val dataDestroyer: () -> Unit = {},
 ) : ContextSecretSource {
     private val lock = Any()
@@ -149,16 +166,42 @@ class KeyVault(
         val slots = MutableList(SLOTS) { VaultCrypto.random(slotSize) }
         slots[REAL_AT] = makeSlot(pin, REAL, w)
         storage.write(serialize(slots))
+        attempts.destroy()
+    }
+
+    /**
+     * Milliseconds until the next PIN is looked at; 0 when one can be tried now. After [FREE_TRIES]
+     * wrong PINs the wait is 30 s and doubles with every further wrong one.
+     */
+    fun retryAfterMs(): Long = synchronized(lock) {
+        val last = readAttempts()
+        if (last.count < FREE_TRIES) return@synchronized 0L
+        val t = now()
+        // A clock that was set back starts the wait again instead of stretching it.
+        if (t < last.atMs) writeAttempts(Attempts(last.count, t))
+        val wait = FIRST_WAIT_MS shl (last.count - FREE_TRIES).coerceAtMost(MAX_DOUBLINGS)
+        (wait - (t - minOf(t, last.atMs))).coerceAtLeast(0L)
     }
 
     fun unlock(pin: CharArray): UnlockResult = synchronized(lock) {
         val raw = storage.read() ?: return@synchronized UnlockResult.WRONG
+        // While waiting only the wipe PIN works: it opens nothing, and it must not fail under duress.
+        if (retryAfterMs() > 0L) {
+            if (tryOpen(pin, parse(raw))?.tag != WIPE) return@synchronized UnlockResult.WRONG
+            destroyAll()
+            return@synchronized UnlockResult.WIPED
+        }
+        val before = readAttempts()
+        // Counted before the check, so that killing the app does not give a free try.
+        writeAttempts(Attempts(before.count + 1, now()))
         val opened = tryOpen(pin, parse(raw)) ?: return@synchronized UnlockResult.WRONG
         when (opened.tag) {
             REAL, DECOY -> try {
                 lockInternal()
                 master = wrapper.unwrap(opened.payload)
                 ns = if (opened.tag == REAL) "real" else "decoy"
+                // Only the real PIN clears the count: the decoy PIN must not buy more guesses.
+                if (opened.tag == REAL || before.count == 0) attempts.destroy() else writeAttempts(before)
                 if (opened.tag == REAL) UnlockResult.REAL else UnlockResult.DECOY
             } catch (e: GeneralSecurityException) {
                 UnlockResult.WRONG
@@ -182,6 +225,7 @@ class KeyVault(
     fun destroyAll() = synchronized(lock) {
         lockInternal()
         runCatching { storage.destroy() }
+        runCatching { attempts.destroy() }
         runCatching { wrapper.destroy() }
         runCatching { dataDestroyer() }
         Unit
@@ -221,6 +265,19 @@ class KeyVault(
         }
     }
 
+    private class Attempts(val count: Int, val atMs: Long)
+
+    private fun readAttempts(): Attempts {
+        val raw = attempts.read() ?: return Attempts(0, 0L)
+        // A damaged counter counts as a used-up one.
+        if (raw.size != ATTEMPTS_BYTES) return Attempts(FREE_TRIES, now()).also { writeAttempts(it) }
+        val bb = ByteBuffer.wrap(raw)
+        return Attempts(bb.int, bb.long)
+    }
+
+    private fun writeAttempts(a: Attempts) =
+        attempts.write(ByteBuffer.allocate(ATTEMPTS_BYTES).putInt(a.count).putLong(a.atMs).array())
+
     private class Opened(val tag: Byte, val payload: ByteArray)
 
     private fun tryOpen(pin: CharArray, slots: List<ByteArray>): Opened? {
@@ -256,6 +313,10 @@ class KeyVault(
         const val REAL: Byte = 1
         const val DECOY: Byte = 2
         const val WIPE: Byte = 3
+        const val FREE_TRIES = 5
+        const val FIRST_WAIT_MS = 30_000L
+        const val MAX_DOUBLINGS = 20
+        const val ATTEMPTS_BYTES = 12
     }
 }
 

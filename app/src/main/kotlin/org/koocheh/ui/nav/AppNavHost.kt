@@ -1,6 +1,14 @@
 package org.koocheh.ui.nav
 
 import android.app.Activity
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.material3.Text
@@ -38,6 +46,33 @@ object Routes {
     const val CHAT_PATTERN = "chat/{peerKey}"
     const val SETTINGS = "settings"
     const val SECURITY = "security"
+    const val DECOY = "decoy"
+}
+
+private const val PANIC_HOLD_MS = 3_000L
+
+/** The panic gesture: calls [onPanic] once a press has been held for 3 seconds. */
+fun Modifier.holdToPanic(onPanic: () -> Unit): Modifier = pointerInput(onPanic) {
+    awaitEachGesture {
+        awaitFirstDown()
+        val ended = withTimeoutOrNull(PANIC_HOLD_MS) {
+            waitForUpOrCancellation()
+            true
+        }
+        if (ended == null) onPanic()
+    }
+}
+
+/** Wipes unless the gesture is switched off. A setting that cannot be read counts as on. */
+internal suspend fun panicIfEnabled(enabled: suspend () -> Boolean, wipe: () -> Unit) {
+    val on = try {
+        enabled()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        true
+    }
+    if (on) wipe()
 }
 
 /** Call from every screen: applies SecureWindowPolicy to the host window. */
@@ -77,6 +112,10 @@ fun AppNavHost(
     chatService: () -> ChatService,
     helloPeerKey: () -> String,
     isUnlocked: () -> Boolean,
+    canBlock: suspend (String) -> Boolean,
+    block: suspend (String) -> Boolean,
+    isDecoy: () -> Boolean,
+    onPanic: () -> Unit,
     navController: NavHostController = rememberNavController(),
 ) {
     NavHost(navController = navController, startDestination = startRoute) {
@@ -88,10 +127,18 @@ fun AppNavHost(
                 Guarded(navController, isUnlocked) { externalScreens[route]?.invoke(navController) }
             }
         }
+        composable(Routes.DECOY) {
+            Guarded(navController, isDecoy) { externalScreens[Routes.DECOY]?.invoke(navController) }
+        }
         composable(Routes.SIGNALS) {
             Guarded(navController, isUnlocked) {
                 val vm: SignalsViewModel = viewModel(factory = factoryOf(signalsViewModel))
                 Column {
+                    Text(
+                        "Nearby",
+                        Modifier.padding(16.dp).holdToPanic(onPanic),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
                     Row {
                         TextButton(onClick = { navController.navigate(Routes.PROFILE) }) { Text(UiCopy.PROFILE_TITLE) }
                         TextButton(onClick = { navController.navigate(Routes.SETTINGS) }) { Text(UiCopy.SETTINGS_TITLE) }
@@ -111,6 +158,8 @@ fun AppNavHost(
                     vm,
                     onWithdrawn = { navController.popBackStack(Routes.SIGNALS, inclusive = false) },
                     onOpenChat = { navController.navigate("${Routes.CHAT}/${helloPeerKey()}") },
+                    canBlock = { canBlock(helloPeerKey()) },
+                    onBlock = { block(helloPeerKey()) },
                 )
             }
         }

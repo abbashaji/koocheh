@@ -11,6 +11,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,6 +34,9 @@ enum class GateMode { REAL, DECOY, LOCKED }
 /** Adapter over org.koocheh.storage.KeyVault.unlock(pin). */
 interface UnlockVault {
     suspend fun unlock(pin: CharArray): UnlockOutcome
+
+    /** Milliseconds until another PIN is accepted. */
+    suspend fun retryAfterMs(): Long = 0L
 }
 
 /** Adapter over org.koocheh.security.DecoyGate.route(result). */
@@ -52,6 +57,15 @@ fun UnlockScreen(
     var showError by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    var waitMs by remember { mutableStateOf(0L) }
+    var tries by remember { mutableStateOf(0) }
+    LaunchedEffect(tries) {
+        waitMs = vault.retryAfterMs()
+        while (waitMs > 0L) {
+            delay(1_000L)
+            waitMs = vault.retryAfterMs()
+        }
+    }
 
     if (wiped) {
         FreshInstallScreen(onStartSetup)
@@ -71,6 +85,7 @@ fun UnlockScreen(
             singleLine = true,
         )
         if (showError) Text(UiCopy.UNLOCK_ERROR, color = MaterialTheme.colorScheme.error)
+        if (waitMs > 0L) Text("Too many tries. Wait ${(waitMs + 999) / 1000} s.")
         Button(
             onClick = {
                 val chars = pin.toCharArray()
@@ -80,6 +95,7 @@ fun UnlockScreen(
                     val result = vault.unlock(chars)
                     chars.fill('\u0000')
                     busy = false
+                    tries++
                     val mode = decoyGate.route(result)
                     when (result) {
                         UnlockOutcome.WIPED -> wiped = true

@@ -17,6 +17,7 @@ import net.sqlcipher.database.SupportFactory
 import org.koocheh.model.ContextId
 import org.koocheh.model.DisclosureTier
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 
 // [UNVERIFIED] Room + SQLCipher (SupportFactory, loadLibs, passphrase clearing) and Room kapt codegen
 // were not run on a device or built here. Database files stay in app-private storage.
@@ -125,26 +126,30 @@ internal class RoomContextStore(private val ctx: String, private val dao: StoreD
 
 /** One encrypted database per (namespace, context); the passphrase is that context's vault secret. */
 class SecureStore(private val appContext: Context, private val vault: KeyVault) {
-    private val open = HashMap<String, KoochehDb>()
+    private val open = ConcurrentHashMap<String, KoochehDb>()
 
     init {
         SQLiteDatabase.loadLibs(appContext)
         vault.addLockListener { closeAll() }
     }
 
-    @Synchronized
+    // No monitor here: a wipe calls closeAll while holding the vault lock, so holding a lock of this
+    // class while asking the vault for something could deadlock it before anything is destroyed.
     fun forContext(context: ContextId): ContextStore {
         val key = context.storageKey()
         val name = dbName(vault.namespace, key)
-        val db = open.getOrPut(name) {
+        val secret = vault.secret(context)
+        var used = false
+        val db = open.computeIfAbsent(name) {
+            used = true
             Room.databaseBuilder(appContext, KoochehDb::class.java, name)
-                .openHelperFactory(SupportFactory(vault.secret(context)))
+                .openHelperFactory(SupportFactory(secret))
                 .build()
         }
+        if (!used) secret.fill(0)
         return RoomContextStore(key, db.dao())
     }
 
-    @Synchronized
     fun closeAll() {
         open.values.forEach { runCatching { it.close() } }
         open.clear()
@@ -157,6 +162,11 @@ class SecureStore(private val appContext: Context, private val vault: KeyVault) 
         internal fun dbName(namespace: String, contextKey: String): String {
             val d = MessageDigest.getInstance("SHA-256").digest("$namespace/$contextKey".toByteArray())
             return PREFIX + d.take(8).joinToString("") { "%02x".format(it) } + ".db"
+        }
+
+        /** A new decoy PIN has a new key, which cannot open databases made under the old one. */
+        fun deleteDecoyFiles(appContext: Context) {
+            ContextId.entries.forEach { appContext.deleteDatabase(dbName("decoy", it.storageKey())) }
         }
 
         /** Pass as KeyVault's dataDestroyer. */

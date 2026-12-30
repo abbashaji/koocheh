@@ -52,6 +52,13 @@ class ChatService internal constructor(
     suspend fun pairSecrets(): List<ByteArray> =
         pairing.withLock { livePairs() }.map { Base64.getDecoder().decode(it.id) }
 
+    /** The live pair secret of the conversation with [peerKey], or null. */
+    suspend fun pairSecret(peerKey: String): ByteArray? {
+        val c = conv(peerKey)
+        return pairing.withLock { livePairs() }.lastOrNull { it.text == c }
+            ?.let { Base64.getDecoder().decode(it.id) }
+    }
+
     /** Remembers [secret] as the one shared with the peer now known as [peerKey]. */
     suspend fun pair(peerKey: String, secret: ByteArray) {
         val id = Base64.getEncoder().encodeToString(secret)
