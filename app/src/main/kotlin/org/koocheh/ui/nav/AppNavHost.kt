@@ -77,6 +77,8 @@ fun AppNavHost(
     chatService: () -> ChatService,
     helloPeerKey: () -> String,
     isUnlocked: () -> Boolean,
+    canBlock: suspend (String) -> Boolean,
+    block: suspend (String) -> Boolean,
     navController: NavHostController = rememberNavController(),
 ) {
     NavHost(navController = navController, startDestination = startRoute) {
@@ -111,6 +113,8 @@ fun AppNavHost(
                     vm,
                     onWithdrawn = { navController.popBackStack(Routes.SIGNALS, inclusive = false) },
                     onOpenChat = { navController.navigate("${Routes.CHAT}/${helloPeerKey()}") },
+                    canBlock = { canBlock(helloPeerKey()) },
+                    onBlock = { block(helloPeerKey()) },
                 )
             }
         }

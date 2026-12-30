@@ -26,6 +26,7 @@ import org.koocheh.ServiceLocator
 import org.koocheh.chat.ChatService
 import org.koocheh.chat.ExpiryWorker
 import org.koocheh.crypto.CryptoBackend
+import org.koocheh.data.BlockList
 import org.koocheh.disclosure.DisclosureSession
 import org.koocheh.model.ContextId
 import org.koocheh.model.EphemeralId
@@ -59,10 +60,14 @@ class SessionOrchestrator(
     private val open: suspend (DisclosureChannel, ContextId) -> DisclosureSession,
     private val scope: CoroutineScope,
     private val retryMs: Long = 30_000L,
+    private val blockList: BlockList? = null,
     /** Null while chat cannot be opened (locked vault). */
     private val chat: () -> ChatService? = { runCatching { ServiceLocator.chatService(context) }.getOrNull() },
 ) {
-    private class Peer(val session: DisclosureSession, val mux: Mux)
+    private class Peer(val session: DisclosureSession, val mux: Mux, val chatting: Job)
+
+    /** Ids of blocked peers: never dialled or accepted again. Not counted against the peer limit. */
+    private val shunned: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private val peers = MutableStateFlow<Map<String, Peer>>(emptyMap())
 
@@ -84,6 +89,24 @@ class SessionOrchestrator(
     }
 
     fun session(peerKey: String): DisclosureSession? = peers.value[peerKey]?.session
+
+    /** True when there is a pair secret by which this peer could be blocked. */
+    suspend fun canBlock(peerKey: String): Boolean =
+        blockList != null && chat()?.pairSecret(peerKey) != null
+
+    /** Remembers the peer's pair secret, then withdraws. False when there is no secret. */
+    suspend fun block(peerKey: String): Boolean {
+        val list = blockList ?: return false
+        val service = chat() ?: return false
+        val secret = service.pairSecret(peerKey) ?: return false
+        list.add(secret)
+        shunned.add(peerKey)
+        val peer = peers.value[peerKey]
+        // Stopped first: a chat round must not carry a withdrawal notice to the blocked peer.
+        peer?.chatting?.cancel()
+        if (peer != null) peer.session.withdraw() else service.withdraw(peerKey)
+        return true
+    }
 
     /** Application messages to a connected peer, carried beside the disclosure traffic. */
     fun channel(peerKey: String): PeerChannel? = peers.value[peerKey]?.mux?.app
@@ -121,7 +144,7 @@ class SessionOrchestrator(
         val mine = runCatching(ownId).getOrNull() ?: return // locked vault
         if (compare(mine, sighting.ephemeralId) >= 0 || busy.size >= MAX_PEERS) return
         val key = hex(sighting.ephemeralId)
-        if (!busy.add(key)) return
+        if (key in shunned || !busy.add(key)) return
         active.launch {
             try {
                 withTimeout(HANDSHAKE_MS) {
@@ -146,7 +169,9 @@ class SessionOrchestrator(
                 val secure = SecureChannel.wrap(Patient(raw), false, backend())
                 closingOnFailure(secure) {
                     val key = parseHello(secure.receive()) ?: throw IOException("context differs")
-                    if (peers.value.size >= MAX_PEERS || !busy.add(key)) throw IOException("peer refused")
+                    if (key in shunned || peers.value.size >= MAX_PEERS || !busy.add(key)) {
+                        throw IOException("peer refused")
+                    }
                     claimed = key
                     secure.send(hello(ownId()))
                     attach(active, key, secure, initiator = false)
@@ -169,11 +194,16 @@ class SessionOrchestrator(
         }
         active.launch { mux.pump() }
         val session = Withdrawable(key, open(mux.disclosure, context))
-        peers.update { it + (key to Peer(session, mux)) }
+        peers.update { it + (key to Peer(session, mux, chatting)) }
         if (mux.isClosed) peers.update { it - key }
         val service = chat() ?: return
         CoroutineScope(active.coroutineContext + chatting).launch {
-            ChatExchange(service, backend()).run(key, mux.app, initiator, session.state)
+            val exchange = ChatExchange(service, backend(), blocked = { blockList?.secrets().orEmpty() })
+            if (!exchange.run(key, mux.app, initiator, session.state)) {
+                shunned.add(key)
+                busy.remove(key)
+                mux.close()
+            }
         }
     }
 

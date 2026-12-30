@@ -11,6 +11,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.koocheh.model.DisclosureTier
@@ -22,11 +29,30 @@ fun HelloFlowScreen(
     onWithdrawn: () -> Unit,
     onOpenChat: () -> Unit,
     modifier: Modifier = Modifier,
+    canBlock: suspend () -> Boolean = { false },
+    onBlock: suspend () -> Boolean = { false },
 ) {
     ApplySecureWindow()
     val s by viewModel.state.collectAsState()
+    var blocked by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    // The pair secret appears some time after the last tier, so this is asked again and again.
+    val blockable by produceState(false) {
+        while (true) {
+            value = runCatching { canBlock() }.getOrDefault(false)
+            delay(1_000L)
+        }
+    }
 
     Column(modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
+        if (blocked) {
+            Text(
+                "Blocked. Your copy of the chat is deleted; theirs may remain for up to 24 hours. " +
+                    "This phone can be recognised only for about a day, so it may appear again after that.",
+            )
+            Button(onClick = onWithdrawn, modifier = Modifier.padding(top = 12.dp)) { Text("Back") }
+            return@Column
+        }
         if (s.withdrawn) {
             Text("You withdrew. Everything exchanged has been deleted.")
             Button(onClick = onWithdrawn, modifier = Modifier.padding(top = 12.dp)) { Text("Back") }
@@ -88,5 +114,15 @@ fun HelloFlowScreen(
             "Withdrawing deletes everything exchanged.",
             modifier = Modifier.padding(top = 4.dp),
         )
+        if (blockable) {
+            OutlinedButton(
+                onClick = { scope.launch { if (onBlock()) blocked = true } },
+                modifier = Modifier.padding(top = 12.dp),
+            ) { Text("Block") }
+            Text(
+                "Blocking also refuses this phone while it can still be recognised, about a day.",
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
     }
 }

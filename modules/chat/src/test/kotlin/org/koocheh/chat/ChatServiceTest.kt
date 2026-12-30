@@ -82,6 +82,19 @@ class ChatServiceTest {
     }
 
     @Test
+    fun pairSecretIsReturnedOnlyWhileLive() = runBlocking {
+        val secret = ByteArray(32) { it.toByte() }
+        assertTrue(service.pairSecret(peer) == null)
+        service.pair(peer, secret)
+        assertTrue(service.pairSecret(peer).contentEquals(secret))
+        assertTrue(service.pairSecret("other") == null)
+        service.withdraw(peer)
+        assertTrue(service.pairSecret(peer).contentEquals(secret))
+        t = DEFAULT_EXPIRY_MS
+        assertTrue(service.pairSecret(peer) == null)
+    }
+
+    @Test
     fun withdrawalDeletesConversation() = runBlocking {
         service.send(peer, "one")
         service.withdraw(peer)

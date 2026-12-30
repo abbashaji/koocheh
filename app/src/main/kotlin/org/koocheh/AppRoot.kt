@@ -162,6 +162,8 @@ fun AppRoot() {
         chatService = { ServiceLocator.chatService(ContextId.SOCIAL) },
         helloPeerKey = { hello[0] },
         isUnlocked = ::isUnlocked,
+        canBlock = { key -> runCatching { ServiceLocator.orchestrator.canBlock(key) }.getOrDefault(false) },
+        block = { key -> runCatching { ServiceLocator.orchestrator.block(key) }.getOrDefault(false) },
     )
 }
 
