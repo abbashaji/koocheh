@@ -1,0 +1,28 @@
+id: C-043
+title: Make hello-flow consent text true and add the last confirm step (supersedes C-040)
+priority: 4
+supersedes: [C-040, C-036]
+goal: |
+  Each hello-flow screen states exactly what the next mutual confirmation reveals. T3 has a Confirm button to reach T4; Open chat and the clear photo appear only at T4. The protocol does not change.
+inputs:
+  - from: C-027
+    kind: implementation
+    contract: |
+      Mutual hello (T1) reveals nickname and shared interest tags. T2 adds short line and age range. T3 adds a blurred photo. T4 adds the clear photo and chat. confirmNext() works from T1, T2 and T3.
+after: [C-041]
+read:
+  - app/src/main/kotlin/org/koocheh/ui/disclosure/HelloFlowScreen.kt
+  - app/src/main/kotlin/org/koocheh/ui/disclosure/PhotoRevealView.kt
+allowed_paths:
+  - app/src/main/kotlin/org/koocheh/ui/disclosure/HelloFlowScreen.kt
+  - app/src/main/kotlin/org/koocheh/ui/disclosure/PhotoRevealView.kt
+  - app/src/main/kotlin/org/koocheh/ui/disclosure/HelloCopy.kt
+  - app/src/test/kotlin/org/koocheh/ui/HelloCopyTest.kt
+outputs:
+  - app/src/main/kotlin/org/koocheh/ui/disclosure/HelloCopy.kt
+  - app/src/test/kotlin/org/koocheh/ui/HelloCopyTest.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :app:assembleDebug :app:testDebugUnitTest"
+notes: |
+  Put the per-tier text and offered actions in HelloCopy (pure Kotlin) and test them for every DisclosureTier.
+  At T1 show the nickname and shared tags already received. Keep any block action added by C-041.

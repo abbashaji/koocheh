@@ -1,0 +1,49 @@
+id: C-041
+title: Wire decoy view, panic wipe, PIN limit, launcher disguise and block (supersedes C-036)
+priority: 3
+supersedes: [C-036, C-037, C-040]
+goal: |
+  Decoy PIN opens a working dummy notes view; wipe PIN or a panic gesture destroys everything and stops discovery; wrong PINs are rate limited; settings switch the launcher alias; a matched peer can be blocked on-device.
+inputs:
+  - from: C-033
+    kind: implementation
+    contract: "Sessions are managed by SessionOrchestrator."
+after: [C-035]
+read:
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+  - modules/storage/src/main/kotlin/org/koocheh/storage/KeyVault.kt
+  - modules/security/src/main/kotlin/org/koocheh/security/DecoyContent.kt
+  - app/src/main/kotlin/org/koocheh/LauncherAliasManager.kt
+  - app/src/main/kotlin/org/koocheh/net/ChatExchange.kt
+  - modules/chat/src/main/kotlin/org/koocheh/chat/ChatService.kt
+allowed_paths:
+  - app/src/main/kotlin/org/koocheh/AppRoot.kt
+  - app/src/main/kotlin/org/koocheh/ServiceLocator.kt
+  - app/src/main/kotlin/org/koocheh/ui/nav/AppNavHost.kt
+  - app/src/main/kotlin/org/koocheh/ui/decoy/DecoyScreen.kt
+  - app/src/main/kotlin/org/koocheh/ui/lock/UnlockScreen.kt
+  - app/src/main/kotlin/org/koocheh/ui/settings/SecuritySettingsScreen.kt
+  - app/src/main/kotlin/org/koocheh/ui/disclosure/HelloFlowScreen.kt
+  - app/src/main/kotlin/org/koocheh/net/SessionOrchestrator.kt
+  - app/src/main/kotlin/org/koocheh/net/ChatExchange.kt
+  - app/src/main/kotlin/org/koocheh/data/BlockList.kt
+  - app/src/test/kotlin/org/koocheh/SafetyWiringTest.kt
+  - modules/chat/src/main/kotlin/org/koocheh/chat/ChatService.kt
+  - modules/chat/src/test/**
+  - modules/storage/**
+outputs:
+  - app/src/main/kotlin/org/koocheh/ui/decoy/DecoyScreen.kt
+  - app/src/main/kotlin/org/koocheh/data/BlockList.kt
+  - app/src/test/kotlin/org/koocheh/SafetyWiringTest.kt
+acceptance:
+  - cmd: "sh scripts/gradle.sh :app:assembleDebug :app:testDebugUnitTest :modules:storage:testDebugUnitTest :modules:chat:testDebugUnitTest"
+notes: |
+  PIN limit: after 5 wrong tries wait 30 s, doubling, persisted across restarts; test it in storage. Gesture: press and hold the screen title for 3 seconds.
+  Decoy mode must never start discovery or open real stores. The anonymous report token in spec 5.7 is not in this cell.
+  Block (pair secret from C-034):
+  - Add ChatService.pairSecret(peerKey): the live pair secret of that conversation, or null. Offer Block only when it is not null.
+  - Block stores the secret in BlockList (encrypted store, no expiry), then withdraws the session.
+  - ChatExchange.recognise checks the peer's tags against blocked secrets before resume or pair. On a match: no chat, no new pairing; the orchestrator closes the link and does not redial that id. No change to the wire format or tag count.
+  - A blocked peer therefore gets no withdrawal notice; its copy expires within 24 h. Do not claim otherwise in the UI.
+  - HelloFlowScreen gets the block action as a parameter from AppNavHost.
+  Commit after each finished feature.
