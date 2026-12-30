@@ -4,7 +4,6 @@ import android.app.Activity
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.input.pointer.pointerInput
@@ -137,7 +136,7 @@ fun AppNavHost(
                 Column {
                     Text(
                         "Nearby",
-                        Modifier.fillMaxWidth().holdToPanic(onPanic).padding(16.dp),
+                        Modifier.padding(16.dp).holdToPanic(onPanic),
                         style = MaterialTheme.typography.headlineSmall,
                     )
                     Row {

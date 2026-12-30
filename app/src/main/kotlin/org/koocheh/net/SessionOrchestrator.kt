@@ -102,7 +102,14 @@ class SessionOrchestrator(
         list.add(secret)
         shunned.add(peerKey)
         val peer = peers.value[peerKey]
-        // Closed first, so that neither chat nor disclosure can send the blocked peer a withdrawal notice.
+        // Closed first, so that neither chat nor disclosure can send the blocked peer a withdrawal
+        // notice. The same phone may also be connected under an earlier id.
+        peers.value.forEach { (key, other) ->
+            if (key != peerKey && service.pairSecret(key)?.contentEquals(secret) == true) {
+                shunned.add(key)
+                other.mux.close()
+            }
+        }
         peer?.mux?.close()
         if (peer != null) peer.session.withdraw() else service.withdraw(peerKey)
         return true

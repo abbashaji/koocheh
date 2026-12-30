@@ -185,8 +185,12 @@ class KeyVault(
 
     fun unlock(pin: CharArray): UnlockResult = synchronized(lock) {
         val raw = storage.read() ?: return@synchronized UnlockResult.WRONG
-        // While waiting no PIN is looked at, not even the wipe PIN.
-        if (retryAfterMs() > 0L) return@synchronized UnlockResult.WRONG
+        // While waiting only the wipe PIN works: it opens nothing, and it must not fail under duress.
+        if (retryAfterMs() > 0L) {
+            if (tryOpen(pin, parse(raw))?.tag != WIPE) return@synchronized UnlockResult.WRONG
+            destroyAll()
+            return@synchronized UnlockResult.WIPED
+        }
         val before = readAttempts()
         // Counted before the check, so that killing the app does not give a free try.
         writeAttempts(Attempts(before.count + 1, now()))

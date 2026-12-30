@@ -135,8 +135,7 @@ class KeyVaultTest {
         limited().fail(5)
         val restarted = limited()
         assertEquals(30_000L, restarted.retryAfterMs())
-        assertEquals(UnlockResult.WRONG, restarted.unlock(pin("3333")))
-        assertFalse(wrapper.destroyed)
+        assertEquals(UnlockResult.WRONG, restarted.unlock(pin("2222")))
         clock -= 500_000
         assertEquals(30_000L, restarted.retryAfterMs())
         clock += 30_000
@@ -150,6 +149,15 @@ class KeyVaultTest {
         assertEquals(UnlockResult.DECOY, v.unlock(pin("2222")))
         v.fail(1)
         assertEquals(30_000L, v.retryAfterMs())
+    }
+
+    @Test fun wipePinWorksDuringAWait() {
+        setup()
+        val v = limited()
+        v.fail(5)
+        assertEquals(UnlockResult.WIPED, v.unlock(pin("3333")))
+        assertTrue(wrapper.destroyed)
+        assertNull(counter.blob)
     }
 
     @Test fun wipeRemovesTheCounter() {

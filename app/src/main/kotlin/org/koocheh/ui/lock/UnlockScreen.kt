@@ -105,7 +105,7 @@ fun UnlockScreen(
                 }
             },
             modifier = Modifier.fillMaxWidth(),
-            enabled = pin.isNotEmpty() && !busy && waitMs == 0L,
+            enabled = pin.isNotEmpty() && !busy,
         ) { Text(UiCopy.UNLOCK_ACTION) }
     }
 }

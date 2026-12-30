@@ -48,7 +48,7 @@ fun HelloFlowScreen(
         if (blocked) {
             Text(
                 "Blocked. Your copy of the chat is deleted; theirs may remain for up to 24 hours. " +
-                    "This phone can be recognised only for about a day, so it may appear again after that.",
+                    "This phone can be recognised for up to a day, so it may appear again after that.",
             )
             Button(onClick = onWithdrawn, modifier = Modifier.padding(top = 12.dp)) { Text("Back") }
             return@Column
@@ -56,6 +56,8 @@ fun HelloFlowScreen(
         if (s.withdrawn) {
             Text("You withdrew. Everything exchanged has been deleted.")
             Button(onClick = onWithdrawn, modifier = Modifier.padding(top = 12.dp)) { Text("Back") }
+            // A lost link also ends here, and the peer can still be recognised later.
+            if (blockable) BlockAction { scope.launch { if (onBlock()) blocked = true } }
             return@Column
         }
 
@@ -114,15 +116,15 @@ fun HelloFlowScreen(
             "Withdrawing deletes everything exchanged.",
             modifier = Modifier.padding(top = 4.dp),
         )
-        if (blockable) {
-            OutlinedButton(
-                onClick = { scope.launch { if (onBlock()) blocked = true } },
-                modifier = Modifier.padding(top = 12.dp),
-            ) { Text("Block") }
-            Text(
-                "Blocking also refuses this phone while it can still be recognised, about a day.",
-                modifier = Modifier.padding(top = 4.dp),
-            )
-        }
+        if (blockable) BlockAction { scope.launch { if (onBlock()) blocked = true } }
     }
+}
+
+@Composable
+private fun BlockAction(onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, modifier = Modifier.padding(top = 12.dp)) { Text("Block") }
+    Text(
+        "Blocking also refuses this phone while it can still be recognised, up to a day.",
+        modifier = Modifier.padding(top = 4.dp),
+    )
 }

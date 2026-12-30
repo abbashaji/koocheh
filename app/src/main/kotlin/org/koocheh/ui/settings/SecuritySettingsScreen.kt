@@ -59,7 +59,7 @@ fun SecuritySettingsScreen(
     ) {
         Text(
             UiCopy.SECURITY_TITLE,
-            Modifier.fillMaxWidth().holdToPanic(onPanic),
+            Modifier.holdToPanic(onPanic),
             style = MaterialTheme.typography.headlineSmall,
         )
         PinEnrollRow(UiCopy.DECOY_PIN_LABEL, null, actions::enrollDecoyPin)
