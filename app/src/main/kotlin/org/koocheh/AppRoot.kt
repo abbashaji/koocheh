@@ -6,9 +6,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -21,12 +18,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import java.io.ByteArrayOutputStream
+import org.koocheh.data.PhotoStore
+import org.koocheh.ui.settings.PilotScreen
 import org.koocheh.model.AgeRange
 import org.koocheh.model.InterestTag
 import org.koocheh.model.ScanMode
 import org.koocheh.model.Profile
-import org.koocheh.security.PhotoSanitizer
 import org.koocheh.ui.profile.ProfileContext
 import org.koocheh.ui.profile.ProfileDraft
 import org.koocheh.ui.profile.ProfileEditorScreen
@@ -149,6 +146,7 @@ fun AppRoot() {
     var unlocks by rememberSaveable { mutableIntStateOf(0) }
     val onUnlocked: () -> Unit = { unlocks++ }
     DiscoveryStarter(unlocks)
+    LaunchedEffect(unlocks) { if (unlocks > 0 && isUnlocked()) ServiceLocator.pilot.appOpened() }
     // The peer whose hello flow is open.
     val hello = remember { arrayOf("") }
     val panicScope = rememberCoroutineScope()
@@ -278,9 +276,13 @@ private fun signalsViewModel() = SignalsViewModel(
 
 private suspend fun familiarPrompts(today: Int): List<FamiliarPrompt> = try {
     val minimum = settingsRepository.load().scan.familiarStrangerThreshold
-    ContextId.entries
-        .flatMap { ServiceLocator.familiarTracker(it).prompts(it, today) }
-        .filter { it.encounters >= minimum }
+    if (!ServiceLocator.pilot.flags().familiarPrompts) {
+        emptyList()
+    } else {
+        ContextId.entries
+            .flatMap { ServiceLocator.familiarTracker(it).prompts(it, today) }
+            .filter { it.encounters >= minimum }
+    }
 } catch (e: CancellationException) {
     throw e
 } catch (e: Exception) {
@@ -296,7 +298,7 @@ private fun ProfileRoute() {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val deliver = pending[0]
         if (uri != null && deliver != null) {
-            scope.launch { loadPhoto(context, uri)?.let(deliver) }
+            scope.launch { PhotoStore.load(context, uri)?.let(deliver) }
         }
     }
     ProfileEditorScreen(
@@ -344,25 +346,6 @@ private suspend fun succeeds(block: suspend () -> Unit): Boolean = try {
     false
 }
 
-private const val PHOTO_MAX_PX = 1024
-
-/** Downscales so the record stays small, then re-encodes to drop metadata. Null if unreadable. */
-private suspend fun loadPhoto(context: Context, uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
-    runCatching {
-        fun open() = requireNotNull(context.contentResolver.openInputStream(uri))
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        open().use { BitmapFactory.decodeStream(it, null, bounds) }
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > PHOTO_MAX_PX) sample *= 2
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        val bitmap = requireNotNull(open().use { BitmapFactory.decodeStream(it, null, options) })
-        val scaled = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, scaled)
-        bitmap.recycle()
-        PhotoSanitizer().sanitize(scaled.toByteArray())
-    }.getOrNull()
-}
-
 private val settingsStore = object : SettingsStore {
     override suspend fun load(): ScanSettings = settingsRepository.load().scan
 
@@ -374,13 +357,23 @@ private val settingsStore = object : SettingsStore {
 @Composable
 private fun SettingsRoute(nav: NavHostController) {
     var inviting by rememberSaveable { mutableStateOf(false) }
+    var piloting by rememberSaveable { mutableStateOf(false) }
+    if (piloting) {
+        PilotScreen(ServiceLocator.pilot, secureWindow) { piloting = false }
+        return
+    }
     if (inviting) {
         InviteMemberScreen(invites, secureWindow) { inviting = false }
         return
     }
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
-            SettingsScreen(settingsStore, secureWindow, onOpenSecurity = { nav.navigate(Routes.SECURITY) })
+            SettingsScreen(
+                settingsStore,
+                secureWindow,
+                onOpenSecurity = { nav.navigate(Routes.SECURITY) },
+                onOpenPilot = { if (!namespaceIs("decoy")) piloting = true },
+            )
         }
         Button(
             onClick = { inviting = true },

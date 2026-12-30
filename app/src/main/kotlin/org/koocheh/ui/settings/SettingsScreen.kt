@@ -51,6 +51,7 @@ fun SettingsScreen(
     store: SettingsStore,
     secureWindow: SecureWindowApplier,
     onOpenSecurity: () -> Unit,
+    onOpenPilot: () -> Unit = {},
 ) = SecureScreen(secureWindow) {
     var loaded by remember { mutableStateOf<ScanSettings?>(null) }
     val scope = rememberCoroutineScope()
@@ -112,6 +113,7 @@ fun SettingsScreen(
             valueRange = 2f..20f, steps = 17,
         )
         OutlinedButton(onClick = onOpenSecurity) { Text(UiCopy.SECURITY_TITLE) }
+        OutlinedButton(onClick = onOpenPilot) { Text("Pilot and sharing") }
     }
 }
 
