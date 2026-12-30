@@ -99,5 +99,5 @@ appears on either phone until B confirms too.
       the lock screen: the data is gone.
 - [ ] Repeat with five wrong PINs first: the wipe PIN still works during the wait.
 - [ ] With "Panic gesture" switched off, holding the title does nothing.
-- [ ] After the wipe, A does not show B's old profile or accept B's old PIN-protected data
-      as a known match.
+- [ ] After the wipe, B's old profile and chats are not back, and B does not recognise A as
+      an earlier match (chat opens only after all steps are confirmed again).
