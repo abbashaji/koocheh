@@ -53,6 +53,10 @@ import org.koocheh.model.Sighting
 import org.koocheh.model.SystemClock
 import org.koocheh.net.SessionOrchestrator
 import org.koocheh.data.BlockList
+import org.koocheh.data.PhotoStore
+import org.koocheh.pilot.SharedPrefsPilotStore
+import org.koocheh.ui.settings.PilotController
+import org.koocheh.ui.settings.TextShareSink
 import org.koocheh.psi.PsiEngine
 import org.koocheh.psi.PsiSession
 import org.koocheh.psi.RevealLevel
@@ -141,6 +145,7 @@ internal object EnumAgeRangeCodec : AgeRangeCodec {
 }
 
 private const val DAY_MS = 86_400_000L
+private const val PILOT_PREFS = "koocheh-pilot"
 
 /** The one context that is advertised and matched; chat uses the same one. */
 internal val ACTIVE_CONTEXT = ContextId.SOCIAL
@@ -404,6 +409,7 @@ object ServiceLocator {
             FileVaultStorage(File(ctx.noBackupFilesDir, "attempts.bin")),
         ) {
             SecureStore.deleteAllFiles(ctx)
+            clearPilot(ctx)
             stopRadio()
         }.also { v -> v.addLockListener { stopRadio() } }
     }
@@ -444,11 +450,40 @@ object ServiceLocator {
             open = { channel, context ->
                 val profile = checkNotNull(profiles.load(context)) { "no profile" }
                 val threshold = settingsRepository.load().scan.tier0Threshold
-                stack.openOn(channel, context, localDisclosure(profile, threshold))
+                val blurred = profile.photo?.let { PhotoStore.blurred(it) }
+                stack.openOn(channel, context, localDisclosure(profile, threshold, blurred)).also { countForPilot(it) }
             },
             scope = appScope,
             blockList = BlockList { secureStore.forContext(ACTIVE_CONTEXT) },
         )
+    }
+
+    /** Local pilot counters; records only after consent. Wiped together with the vault. */
+    val pilot: PilotController by lazy {
+        val ctx = context()
+        val prefs = ctx.getSharedPreferences(PILOT_PREFS, Context.MODE_PRIVATE)
+        PilotController(
+            SharedPrefsPilotStore(prefs),
+            { prefs.edit().clear().commit() },
+            TextShareSink(ctx),
+            { epochDay(System.currentTimeMillis()) },
+        )
+    }
+
+    private fun clearPilot(ctx: Context) {
+        ctx.getSharedPreferences(PILOT_PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+    }
+
+    private fun countForPilot(session: DisclosureSession) {
+        appScope.launch {
+            val seen = session.state.first { it.withdrawn || it.sharedCount != null }
+            if (!seen.withdrawn && (seen.sharedCount ?: 0) > 0) pilot.firstSignal()
+        }
+        // Shared tags appear only after a mutual hello.
+        appScope.launch {
+            val seen = session.state.first { it.withdrawn || it.sharedTags != null }
+            if (!seen.withdrawn) pilot.mutualHello()
+        }
     }
 
     /**
@@ -491,7 +526,10 @@ object ServiceLocator {
     val panicWipe: PanicWipe by lazy {
         val ctx = context()
         val real = RealPanicWipe(
-            { keyVault.destroyAll() },
+            {
+                keyVault.destroyAll()
+                clearPilot(ctx)
+            },
             { stopRadio() },
             { ctx.getSystemService(NotificationManager::class.java)?.cancelAll() },
             { finishTasks(ctx) },
