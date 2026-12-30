@@ -20,7 +20,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import org.koocheh.model.DisclosureTier
 import org.koocheh.ui.nav.ApplySecureWindow
 
 @Composable
@@ -61,51 +60,32 @@ fun HelloFlowScreen(
             return@Column
         }
 
-        when (s.tier) {
-            DisclosureTier.T0_SIGNAL -> {
-                Text("Say hello?")
-                Text(
-                    "They will only see that someone nearby shares some interests with them. " +
-                        "Nothing more is revealed until they confirm too.",
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                Button(onClick = viewModel::sayHello, modifier = Modifier.padding(top = 12.dp)) {
-                    Text("Say hello")
+        val copy = HelloCopy.of(s.tier)
+        val tier = s.tier.ordinal
+        if (tier == 0) Text("Say hello?")
+        if (tier >= 1) {
+            Text(s.peerNickname ?: "")
+            Text("You share ${s.sharedCount ?: 0} interests.", modifier = Modifier.padding(top = 4.dp))
+            val tags = s.sharedTags.orEmpty()
+            if (tags.isNotEmpty()) Text(tags.joinToString(), modifier = Modifier.padding(top = 4.dp))
+        }
+        if (tier >= 2) {
+            s.peerLine?.let { Text(it, modifier = Modifier.padding(top = 4.dp)) }
+            s.peerAgeRange?.let { Text(it.toString(), modifier = Modifier.padding(top = 4.dp)) }
+        }
+        if (tier >= 3) PhotoRevealView(s.peerPhoto?.let(viewModel.photoBytes), tier)
+        copy.consent?.let { Text(it, modifier = Modifier.padding(top = 8.dp)) }
+        Button(
+            onClick = {
+                when (copy.action) {
+                    HelloAction.SAY_HELLO -> viewModel.sayHello()
+                    HelloAction.CONFIRM -> viewModel.confirmNext()
+                    HelloAction.OPEN_CHAT -> onOpenChat()
                 }
-            }
-            DisclosureTier.T1_HELLO -> {
-                Text("You share ${s.sharedCount ?: 0} interests.")
-                Text(
-                    "Next step: you would both see a nickname, a short line and an age range. " +
-                        "Nothing is revealed until they confirm too.",
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                Button(onClick = viewModel::confirmNext, modifier = Modifier.padding(top = 12.dp)) {
-                    Text("Confirm")
-                }
-            }
-            DisclosureTier.T2_BIO -> {
-                Text(s.peerNickname ?: "")
-                s.peerLine?.let { Text(it, modifier = Modifier.padding(top = 4.dp)) }
-                s.peerAgeRange?.let { Text(it.toString(), modifier = Modifier.padding(top = 4.dp)) }
-                Text(
-                    "Next step: you would both be able to reveal an optional photo. " +
-                        "It stays blurred, and nothing is revealed until they confirm too.",
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                PhotoRevealView(s.peerPhoto?.let(viewModel.photoBytes), s.tier.ordinal)
-                Button(onClick = viewModel::confirmNext, modifier = Modifier.padding(top = 12.dp)) {
-                    Text("Confirm")
-                }
-            }
-            else -> {
-                Text(s.peerNickname ?: "")
-                s.peerLine?.let { Text(it, modifier = Modifier.padding(top = 4.dp)) }
-                PhotoRevealView(s.peerPhoto?.let(viewModel.photoBytes), s.tier.ordinal)
-                Button(onClick = onOpenChat, modifier = Modifier.padding(top = 12.dp)) {
-                    Text("Open chat")
-                }
-            }
+            },
+            modifier = Modifier.padding(top = 12.dp),
+        ) {
+            Text(copy.actionLabel)
         }
 
         // Visible at every tier.
