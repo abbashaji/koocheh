@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
 import org.koocheh.security.PhotoSanitizer
 
 /**
- * Blurred until Tier 3. At Tier 3 (both people confirmed) the clear photo is
+ * Blurred until Tier 4. At Tier 4 (both people confirmed) the clear photo is
  * available, and only if the viewer taps to show it. [sanitizedPhoto] may be null.
  */
 @Composable
@@ -31,7 +31,7 @@ fun PhotoRevealView(
 ) {
     if (sanitizedPhoto == null) return
     var showClear by remember(sanitizedPhoto) { mutableStateOf(false) }
-    val bothConfirmed = tier >= 3
+    val bothConfirmed = tier >= 4
     val shown = if (bothConfirmed && showClear) sanitizedPhoto else PhotoSanitizer().blurred(sanitizedPhoto)
     val bitmap = remember(shown) { BitmapFactory.decodeByteArray(shown, 0, shown.size)?.asImageBitmap() }
 
