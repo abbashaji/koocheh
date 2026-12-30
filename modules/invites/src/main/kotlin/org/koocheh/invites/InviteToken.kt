@@ -65,6 +65,8 @@ sealed class InviteResult {
     object WrongInvitee : InviteResult()
     object Expired : InviteResult()
     object Replayed : InviteResult()
+    /** The issuer chain does not lead back to the founder key. */
+    object Untrusted : InviteResult()
 }
 
 /** Single-use nonce store. tryRecord returns false when the nonce was already recorded. */

@@ -12,7 +12,7 @@ class InviteVerifier internal constructor(
     private val expectedContextKey: String,
     private val usedLedger: NonceLedger = InMemoryNonceLedger(),
 ) {
-    constructor(
+    internal constructor(
         signer: InviteSigner,
         expectedContext: ContextId,
         usedLedger: NonceLedger = InMemoryNonceLedger(),

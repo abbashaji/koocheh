@@ -61,7 +61,26 @@ import org.koocheh.ui.lock.UnlockScreen
 import org.koocheh.ui.lock.UnlockVault
 import org.koocheh.ui.nav.AppNavHost
 import org.koocheh.ui.nav.Routes
-import org.koocheh.ui.onboarding.InviteActivationCallback
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import java.io.File
+import org.koocheh.crypto.LazySodiumBackend
+import org.koocheh.crypto.Signer
+import org.koocheh.invites.FileNonceLedger
+import org.koocheh.invites.InviteIdentityStore
+import org.koocheh.invites.InviteMember
+import org.koocheh.invites.InviteSigner
+import org.koocheh.storage.KeystoreMasterKeyWrapper
+import org.koocheh.ui.invite.InviteController
+import org.koocheh.ui.invite.InviteMemberScreen
 import org.koocheh.ui.onboarding.OnboardingScreen
 import org.koocheh.ui.disclosure.DisclosureViewModel
 import org.koocheh.ui.signals.SignalsViewModel
@@ -70,10 +89,27 @@ internal val secureWindow = SecureWindowApplier { SecureWindowPolicy().apply(it)
 internal val profiles = ProfileRepository { ServiceLocator.secureStore.forContext(it) }
 internal val settingsRepository = SettingsRepository { ServiceLocator.secureStore.forContext(it) }
 
-/** Any non-empty code is accepted until invite verification is wired (C-035). */
-private val invites = object : InviteActivationCallback {
-    override fun activate(code: String, onResult: (success: Boolean) -> Unit) = onResult(code.isNotEmpty())
+private val inviteMember: InviteMember by lazy {
+    // Kept as "koocheh-" database files so that SecureStore.deleteAllFiles removes them on a wipe.
+    fun file(name: String): File = ServiceLocator.context().getDatabasePath("koocheh-$name")
+    val wrapper = KeystoreMasterKeyWrapper("koocheh.invite.v1")
+    val signer = Signer(LazySodiumBackend())
+    InviteMember(
+        signer = object : InviteSigner {
+            override fun sign(secretKey: ByteArray, message: ByteArray) = signer.sign(secretKey, message)
+            override fun verify(publicKey: ByteArray, message: ByteArray, signature: ByteArray) =
+                signer.verify(publicKey, message, signature)
+        },
+        founderKey = BuildConfig.FOUNDER_KEY.chunked(2).map { it.toInt(16).toByte() }.toByteArray(),
+        context = ACTIVE_CONTEXT,
+        store = InviteIdentityStore(file("invite-id"), wrapper::wrap, wrapper::unwrap),
+        used = FileNonceLedger(file("invite-used")),
+        issued = FileNonceLedger(file("invite-issued")),
+        newKeys = { signer.newKeypair().let { it.publicKey to it.secretKey } },
+    )
 }
+
+private val invites = InviteController(BuildConfig.FOUNDER, { inviteMember })
 
 private val unlockVault = object : UnlockVault {
     override suspend fun unlock(pin: CharArray): UnlockOutcome = withContext(Dispatchers.Default) {
@@ -308,7 +344,20 @@ private val settingsStore = object : SettingsStore {
 
 @Composable
 private fun SettingsRoute(nav: NavHostController) {
-    SettingsScreen(settingsStore, secureWindow, onOpenSecurity = { nav.navigate(Routes.SECURITY) })
+    var inviting by rememberSaveable { mutableStateOf(false) }
+    if (inviting) {
+        InviteMemberScreen(invites, secureWindow) { inviting = false }
+        return
+    }
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            SettingsScreen(settingsStore, secureWindow, onOpenSecurity = { nav.navigate(Routes.SECURITY) })
+        }
+        Button(
+            onClick = { inviting = true },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+        ) { Text("Invite someone") }
+    }
 }
 
 @Composable
