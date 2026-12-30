@@ -29,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import org.koocheh.ui.UiCopy
 import org.koocheh.ui.lock.SecureScreen
 import org.koocheh.ui.lock.SecureWindowApplier
+import org.koocheh.ui.nav.holdToPanic
 
 data class LauncherAliasOption(val id: String, val label: String)
 
@@ -48,6 +49,7 @@ fun SecuritySettingsScreen(
     initialAliasId: String,
     secureWindow: SecureWindowApplier,
     panicInitiallyEnabled: Boolean = true, // safest default: on
+    onPanic: () -> Unit = {},
 ) = SecureScreen(secureWindow) {
     var panic by remember { mutableStateOf(panicInitiallyEnabled) }
     var aliasId by remember { mutableStateOf(initialAliasId) }
@@ -55,7 +57,11 @@ fun SecuritySettingsScreen(
         Modifier.fillMaxSize().padding(24.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(UiCopy.SECURITY_TITLE, style = MaterialTheme.typography.headlineSmall)
+        Text(
+            UiCopy.SECURITY_TITLE,
+            Modifier.fillMaxWidth().holdToPanic(onPanic),
+            style = MaterialTheme.typography.headlineSmall,
+        )
         PinEnrollRow(UiCopy.DECOY_PIN_LABEL, null, actions::enrollDecoyPin)
         PinEnrollRow(UiCopy.WIPE_PIN_LABEL, UiCopy.WIPE_PIN_NOTE, actions::enrollWipePin)
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
