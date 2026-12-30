@@ -64,7 +64,7 @@ class SessionOrchestrator(
     /** Null while chat cannot be opened (locked vault). */
     private val chat: () -> ChatService? = { runCatching { ServiceLocator.chatService(context) }.getOrNull() },
 ) {
-    private class Peer(val session: DisclosureSession, val mux: Mux, val chatting: Job)
+    private class Peer(val session: DisclosureSession, val mux: Mux)
 
     /** Ids of blocked peers: never dialled or accepted again. Not counted against the peer limit. */
     private val shunned: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -102,8 +102,8 @@ class SessionOrchestrator(
         list.add(secret)
         shunned.add(peerKey)
         val peer = peers.value[peerKey]
-        // Stopped first: a chat round must not carry a withdrawal notice to the blocked peer.
-        peer?.chatting?.cancel()
+        // Closed first, so that neither chat nor disclosure can send the blocked peer a withdrawal notice.
+        peer?.mux?.close()
         if (peer != null) peer.session.withdraw() else service.withdraw(peerKey)
         return true
     }
@@ -194,7 +194,7 @@ class SessionOrchestrator(
         }
         active.launch { mux.pump() }
         val session = Withdrawable(key, open(mux.disclosure, context))
-        peers.update { it + (key to Peer(session, mux, chatting)) }
+        peers.update { it + (key to Peer(session, mux)) }
         if (mux.isClosed) peers.update { it - key }
         val service = chat() ?: return
         CoroutineScope(active.coroutineContext + chatting).launch {
