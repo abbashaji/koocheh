@@ -400,6 +400,7 @@ object ServiceLocator {
             SodiumPinKdf(),
             KeystoreMasterKeyWrapper(),
             FileVaultStorage(File(ctx.noBackupFilesDir, "vault.bin")),
+            FileVaultStorage(File(ctx.noBackupFilesDir, "attempts.bin")),
         ) {
             SecureStore.deleteAllFiles(ctx)
             stopRadio()

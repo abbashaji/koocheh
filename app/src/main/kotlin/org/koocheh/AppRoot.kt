@@ -115,6 +115,10 @@ private val unlockVault = object : UnlockVault {
     override suspend fun unlock(pin: CharArray): UnlockOutcome = withContext(Dispatchers.Default) {
         UnlockOutcome.valueOf(ServiceLocator.keyVault.unlock(pin).name)
     }
+
+    override suspend fun retryAfterMs(): Long = withContext(Dispatchers.Default) {
+        ServiceLocator.keyVault.retryAfterMs()
+    }
 }
 
 private val decoyGate = object : DecoyGateRouter {

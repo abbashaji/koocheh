@@ -106,6 +106,60 @@ class KeyVaultTest {
         try { vault.secretForKey("work"); fail() } catch (e: IllegalStateException) { }
     }
 
+    private var clock = 1_000_000L
+    private val counter = MemStorage()
+    private fun limited() = KeyVault(FakeKdf(), wrapper, storage, counter, { clock })
+
+    private fun KeyVault.fail(times: Int) = repeat(times) { assertEquals(UnlockResult.WRONG, unlock(pin("9999"))) }
+
+    @Test fun fiveWrongPinsStartAWaitThatDoubles() {
+        setup()
+        val v = limited()
+        v.fail(4)
+        assertEquals(0L, v.retryAfterMs())
+        v.fail(1)
+        assertEquals(30_000L, v.retryAfterMs())
+        clock += 29_999
+        assertEquals(UnlockResult.WRONG, v.unlock(pin("1111")))
+        clock += 1
+        v.fail(1)
+        assertEquals(60_000L, v.retryAfterMs())
+        clock += 60_000
+        assertEquals(UnlockResult.REAL, v.unlock(pin("1111")))
+        v.fail(4)
+        assertEquals(0L, v.retryAfterMs())
+    }
+
+    @Test fun waitSurvivesARestartAndAClockSetBack() {
+        setup()
+        limited().fail(5)
+        val restarted = limited()
+        assertEquals(30_000L, restarted.retryAfterMs())
+        assertEquals(UnlockResult.WRONG, restarted.unlock(pin("3333")))
+        assertFalse(wrapper.destroyed)
+        clock -= 500_000
+        assertEquals(30_000L, restarted.retryAfterMs())
+        clock += 30_000
+        assertEquals(UnlockResult.REAL, restarted.unlock(pin("1111")))
+    }
+
+    @Test fun decoyPinDoesNotClearTheCount() {
+        setup()
+        val v = limited()
+        v.fail(4)
+        assertEquals(UnlockResult.DECOY, v.unlock(pin("2222")))
+        v.fail(1)
+        assertEquals(30_000L, v.retryAfterMs())
+    }
+
+    @Test fun wipeRemovesTheCounter() {
+        setup()
+        val v = limited()
+        v.fail(2)
+        assertEquals(UnlockResult.WIPED, v.unlock(pin("3333")))
+        assertNull(counter.blob)
+    }
+
     @Test fun duplicatePinCannotBeEnrolled() {
         setup()
         vault.unlock(pin("1111"))

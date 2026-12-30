@@ -159,6 +159,11 @@ class SecureStore(private val appContext: Context, private val vault: KeyVault) 
             return PREFIX + d.take(8).joinToString("") { "%02x".format(it) } + ".db"
         }
 
+        /** A new decoy PIN has a new key, which cannot open databases made under the old one. */
+        fun deleteDecoyFiles(appContext: Context) {
+            ContextId.entries.forEach { appContext.deleteDatabase(dbName("decoy", it.storageKey())) }
+        }
+
         /** Pass as KeyVault's dataDestroyer. */
         fun deleteAllFiles(appContext: Context) {
             appContext.databaseList().filter { it.startsWith(PREFIX) }.forEach { appContext.deleteDatabase(it) }
