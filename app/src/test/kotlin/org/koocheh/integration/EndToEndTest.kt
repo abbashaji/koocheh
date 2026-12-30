@@ -169,3 +169,137 @@ private class Air {
         }
     }
 }
+
+/** Two complete phones on one radio, from the first sighting to chat and withdrawal. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class EndToEndTest {
+    private class World(test: TestScope) {
+        val clock = FakeClock(now = Duo.START_MS)
+        val air = Air()
+        val ava = Phone(clock, test.backgroundScope, "Ava", setOf("coffee", "chess", "rust"), air)
+        val bo = Phone(clock, test.backgroundScope, "Bo", setOf("coffee", "chess", "jazz"), air)
+
+        init {
+            air.phones += ava
+            air.phones += bo
+        }
+    }
+
+    /** The keys and disclosure sessions of one meeting, as each phone's screens see them. */
+    private class Meeting(
+        val boKey: String,
+        val avaKey: String,
+        val ava: DisclosureSession,
+        val bo: DisclosureSession,
+    )
+
+    private fun TestScope.meet(w: World): Meeting {
+        w.ava.see(w.bo)
+        w.bo.see(w.ava)
+        advanceUntilIdle()
+        val boKey = checkNotNull(w.ava.orchestrator.bestPeerKey()) { "Ava has no peer" }
+        val avaKey = checkNotNull(w.bo.orchestrator.bestPeerKey()) { "Bo has no peer" }
+        return Meeting(
+            boKey,
+            avaKey,
+            checkNotNull(w.ava.orchestrator.session(boKey)),
+            checkNotNull(w.bo.orchestrator.session(avaKey)),
+        )
+    }
+
+    private fun TestScope.start(w: World) {
+        w.ava.orchestrator.start()
+        w.bo.orchestrator.start()
+        advanceUntilIdle()
+    }
+
+    private suspend fun TestScope.confirmAll(m: Meeting) {
+        m.ava.sayHello()
+        m.bo.sayHello()
+        advanceUntilIdle()
+        repeat(3) {
+            m.ava.confirmNext()
+            m.bo.confirmNext()
+            advanceUntilIdle()
+        }
+    }
+
+    private fun TestScope.chatRound() {
+        advanceTimeBy(ROUND_MS)
+        advanceUntilIdle()
+    }
+
+    /** Out of range long enough for both ids to change. */
+    private fun TestScope.partAndRotate(w: World) {
+        w.air.cut()
+        advanceUntilIdle()
+        w.clock.advance(ROTATE_MS)
+        advanceTimeBy(ROTATE_MS)
+        advanceUntilIdle()
+    }
+
+    private suspend fun texts(phone: Phone, peerKey: String): List<String> =
+        phone.chat.conversation(peerKey).first().map { it.text }
+
+    private fun contains(frame: ByteArray, text: String): Boolean =
+        String(frame, Charsets.ISO_8859_1).contains(text)
+
+    @Test
+    fun helloToChatThenWithdrawal() = runTest {
+        val w = World(this)
+        start(w)
+        val first = meet(w)
+
+        assertEquals(listOf(2), w.ava.orchestrator.sharedCounts.first())
+        assertEquals(listOf(2), w.bo.orchestrator.sharedCounts.first())
+        assertNull(first.ava.state.value.peerNickname)
+
+        confirmAll(first)
+        assertEquals(DisclosureTier.T4_CHAT, first.ava.state.value.tier)
+        assertEquals(DisclosureTier.T4_CHAT, first.bo.state.value.tier)
+        assertEquals("Bo", first.ava.state.value.peerNickname)
+        assertEquals("Ava", first.bo.state.value.peerNickname)
+        assertEquals("Bo's line", first.ava.state.value.peerLine)
+
+        chatRound()
+        w.ava.chat.send(first.boKey, "see you at the chess table")
+        w.bo.chat.send(first.avaKey, "bring the good coffee")
+        chatRound()
+        chatRound()
+        assertTrue("see you at the chess table" in texts(w.bo, first.avaKey))
+        assertTrue("bring the good coffee" in texts(w.ava, first.boKey))
+
+        // Nothing personal or written crosses the radio in the clear.
+        for (secret in listOf("Ava's line", "Bo's line", "chess table", "good coffee")) {
+            assertFalse(w.air.frames.any { contains(it, secret) })
+        }
+
+        // Written while apart; delivered under new ids at the next meeting.
+        partAndRotate(w)
+        w.ava.chat.send(first.boKey, "sent while apart")
+        val second = meet(w)
+        assertNotEquals(first.boKey, second.boKey)
+        chatRound()
+        chatRound()
+        assertTrue("sent while apart" in texts(w.bo, second.avaKey))
+
+        second.ava.withdraw()
+        advanceUntilIdle()
+        assertTrue(texts(w.ava, second.boKey).isEmpty())
+        assertNull(w.ava.orchestrator.session(second.boKey))
+        assertNull(w.bo.orchestrator.session(second.avaKey))
+
+        // The chat withdrawal notice reaches the other phone at the next contact.
+        partAndRotate(w)
+        val third = meet(w)
+        chatRound()
+        chatRound()
+        assertTrue(texts(w.bo, third.avaKey).isEmpty())
+        assertTrue(texts(w.ava, third.boKey).isEmpty())
+        assertNotNull(third.ava)
+        assertFalse(third.bo.state.value.withdrawn)
+
+        w.ava.orchestrator.stop()
+        w.bo.orchestrator.stop()
+    }
+}
